@@ -39,5 +39,6 @@ yarn-error.*
 app-example
 
 # generated native folders
-/ios
-/android
+# Uncomment these if you want to track native folders in git
+# /ios
+# /android
