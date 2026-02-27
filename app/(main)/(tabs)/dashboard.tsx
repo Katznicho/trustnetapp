@@ -5,7 +5,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { QuickActionButton } from '@/components/quick-action-button';
 import { SummaryCard } from '@/components/summary-card';
 import { Colors } from '@/constants/colors';
-import { getAgentDashboard, getAgentOverdueLoans } from '@/services/customers';
+import { getAgentDashboard, getAgentLoansDueToday, getAgentOverdueLoans } from '@/services/customers';
 import { useClientsStore } from '@/store/clientsStore';
 import { useSessionStore } from '@/store/sessionStore';
 import { formatCurrency } from '@/utils/format';
@@ -19,8 +19,6 @@ export default function DashboardScreen() {
   const [dashboardData, setDashboardData] = React.useState<any>(null);
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
-  const [overdueLoans, setOverdueLoans] = React.useState<any[]>([]);
-  const [overdueLoansCount, setOverdueLoansCount] = React.useState(0);
 
   useEffect(() => {
     if (agentId) {
@@ -32,16 +30,13 @@ export default function DashboardScreen() {
     setIsLoading(true);
     setError(null);
     try {
-      // Fetch dashboard data, clients, and overdue loans in parallel
-      const [dashboard, _, overdueLoansData] = await Promise.all([
+      // Fetch dashboard data and clients in parallel
+      const [dashboard] = await Promise.all([
         getAgentDashboard(agentId).catch(() => null),
         fetchClients(agentId).catch(() => {}),
-        getAgentOverdueLoans(agentId).catch(() => []),
       ]);
-      
+
       setDashboardData(dashboard);
-      setOverdueLoans(Array.isArray(overdueLoansData) ? overdueLoansData : []);
-      setOverdueLoansCount(Array.isArray(overdueLoansData) ? overdueLoansData.length : 0);
     } catch (err: any) {
       setError(err.message || 'Failed to load dashboard');
     } finally {
@@ -62,6 +57,8 @@ export default function DashboardScreen() {
   const openCustomerDeposits = dashboardData?.openCustomerDeposits ?? 0;
   const submittedRegistrations = dashboardData?.submittedRegistrations ?? 0;
   const approvedRegistrations = dashboardData?.approvedRegistrations ?? 0;
+  const myLoansDueToday = dashboardData?.myLoansDueToday ?? 0;
+  const myOverdueLoans = dashboardData?.myOverdueLoans ?? 0;
   
   // Use recentCustomers from API if available, otherwise use clients from store
   // Map API customers to client format if needed
@@ -146,6 +143,28 @@ export default function DashboardScreen() {
     router.push('/(main)/(tabs)/loans');
   };
 
+  const handleLoansDueTodayPress = async () => {
+    if (!agentId) return;
+    try {
+      await getAgentLoansDueToday(agentId);
+    } catch {
+      // Ignore errors here; navigation still proceeds
+    } finally {
+      router.push('/(main)/(tabs)/loans');
+    }
+  };
+
+  const handleMyOverdueLoansPress = async () => {
+    if (!agentId) return;
+    try {
+      await getAgentOverdueLoans(agentId);
+    } catch {
+      // Ignore errors here; navigation still proceeds
+    } finally {
+      router.push('/(main)/(tabs)/loans');
+    }
+  };
+
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
@@ -215,6 +234,18 @@ export default function DashboardScreen() {
           value={formatCurrency(myCollectionsAmount, 'UGX', 0)}
           onPress={handleCollectionsPress}
         />
+        <SummaryCard
+          title="Loans Due Today"
+          value={myLoansDueToday.toString()}
+          helperText="Due today"
+          onPress={handleLoansDueTodayPress}
+        />
+        <SummaryCard
+          title="My Overdue Loans"
+          value={myOverdueLoans.toString()}
+          helperText="Past due"
+          onPress={handleMyOverdueLoansPress}
+        />
       </View>
 
       {/* Secondary Metrics - Compact List */}
@@ -279,8 +310,8 @@ export default function DashboardScreen() {
             onPress={handleOverdueLoansPress}
           >
             <Text style={styles.secondaryLabel}>Overdue Loans</Text>
-            <Text style={[styles.secondaryValue, overdueLoansCount > 0 && styles.overdueValue]}>
-              {overdueLoansCount}
+            <Text style={[styles.secondaryValue, myOverdueLoans > 0 && styles.overdueValue]}>
+              {myOverdueLoans}
             </Text>
           </Pressable>
         </View>

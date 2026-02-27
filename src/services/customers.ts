@@ -51,6 +51,8 @@ export interface AgentDashboard {
   openCustomerDeposits?: number;
   submittedRegistrations?: number;
   approvedRegistrations?: number;
+  myLoansDueToday?: number;
+  myOverdueLoans?: number;
   [key: string]: any;
 }
 
@@ -672,6 +674,47 @@ export async function getAgentOverdueLoans(agentId: string): Promise<Loan[]> {
     return loans;
   } catch (error: any) {
     const message = error.response?.data?.message || error.message || 'Failed to fetch agent overdue loans';
+    throw new Error(message);
+  }
+}
+
+/**
+ * Get agent loans due today
+ */
+export async function getAgentLoansDueToday(agentId: string): Promise<Loan[]> {
+  try {
+    const response = await api.post('/GetAgentLoansDueToday', {
+      agentId,
+    });
+
+    if (response.data.response === 'error') {
+      throw new Error(response.data.message || 'Failed to fetch agent loans due today');
+    }
+
+    const data = typeof response.data.data === 'string'
+      ? JSON.parse(response.data.data)
+      : response.data.data;
+
+    // Handle array or object response
+    let loans: Loan[] = [];
+    if (Array.isArray(data)) {
+      loans = data;
+    } else if (data && Array.isArray(data.loans)) {
+      loans = data.loans;
+    } else if (data && typeof data === 'object') {
+      const keys = Object.keys(data);
+      const hasNumericKeys = keys.length > 0 && keys.every(key => !isNaN(Number(key)));
+
+      if (hasNumericKeys) {
+        loans = Object.values(data) as Loan[];
+      } else {
+        loans = Object.values(data).filter(Array.isArray).flat() as Loan[];
+      }
+    }
+
+    return loans;
+  } catch (error: any) {
+    const message = error.response?.data?.message || error.message || 'Failed to fetch agent loans due today';
     throw new Error(message);
   }
 }
