@@ -26,6 +26,20 @@ export default function MainLayout() {
         }}
       />
       <Stack.Screen
+        name="loans/due-today"
+        options={{
+          title: 'Loans Due Today',
+          headerBackTitle: '',
+        }}
+      />
+      <Stack.Screen
+        name="loans/overdue"
+        options={{
+          title: 'My Overdue Loans',
+          headerBackTitle: '',
+        }}
+      />
+      <Stack.Screen
         name="payments/record"
         options={{
           title: 'Record Payment',

@@ -35,7 +35,6 @@ export default function DashboardScreen() {
         getAgentDashboard(agentId).catch(() => null),
         fetchClients(agentId).catch(() => {}),
       ]);
-
       setDashboardData(dashboard);
     } catch (err: any) {
       setError(err.message || 'Failed to load dashboard');
@@ -139,30 +138,12 @@ export default function DashboardScreen() {
     router.push('/(main)/registrations/approved');
   };
 
-  const handleOverdueLoansPress = () => {
-    router.push('/(main)/(tabs)/loans');
-  };
-
   const handleLoansDueTodayPress = async () => {
-    if (!agentId) return;
-    try {
-      await getAgentLoansDueToday(agentId);
-    } catch {
-      // Ignore errors here; navigation still proceeds
-    } finally {
-      router.push('/(main)/(tabs)/loans');
-    }
+    router.push('/(main)/loans/due-today');
   };
 
   const handleMyOverdueLoansPress = async () => {
-    if (!agentId) return;
-    try {
-      await getAgentOverdueLoans(agentId);
-    } catch {
-      // Ignore errors here; navigation still proceeds
-    } finally {
-      router.push('/(main)/(tabs)/loans');
-    }
+    router.push('/(main)/loans/overdue');
   };
 
   if (isLoading) {
@@ -307,7 +288,7 @@ export default function DashboardScreen() {
               styles.secondaryMetric,
               pressed && styles.secondaryMetricPressed,
             ]}
-            onPress={handleOverdueLoansPress}
+            onPress={handleMyOverdueLoansPress}
           >
             <Text style={styles.secondaryLabel}>Overdue Loans</Text>
             <Text style={[styles.secondaryValue, myOverdueLoans > 0 && styles.overdueValue]}>
