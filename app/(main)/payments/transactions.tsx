@@ -117,6 +117,8 @@ export default function TransactionsScreen() {
       </View>
 
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={sectionData}
         keyExtractor={(item) => item.date}
         contentContainerStyle={styles.listContent}
@@ -229,7 +231,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingBottom: 80,
     paddingTop: 16,
   },
   emptyState: {

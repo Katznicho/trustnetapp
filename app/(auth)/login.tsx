@@ -1,19 +1,17 @@
-import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
-import { router } from 'expo-router';
-import { useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { usePasswordLockStore } from '@/store/passwordLockStore';
 import { useSessionStore } from '@/store/sessionStore';
@@ -74,16 +72,11 @@ export default function LoginScreen() {
   const isDisabled = isSubmitting || !username.trim() || !password;
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardAwareForm
       style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
-      keyboardVerticalOffset={Platform.select({ ios: 0, android: 20 })}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
     >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
         <View style={styles.card}>
         <View style={styles.logoContainer}>
           <Image
@@ -171,8 +164,7 @@ export default function LoginScreen() {
           </Pressable>
         </View>
       </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardAwareForm>
   );
 }
 

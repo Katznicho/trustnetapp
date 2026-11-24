@@ -108,6 +108,8 @@ export default function ClientsScreen() {
       </View>
 
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={filteredClients}
         keyExtractor={(client) => client.id}
         contentContainerStyle={styles.listContent}
@@ -236,7 +238,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 24,
+    paddingBottom: 80,
     gap: 12,
   },
   emptyState: {

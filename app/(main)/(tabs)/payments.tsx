@@ -292,6 +292,8 @@ export default function PaymentsScreen() {
       </View>
       ) : (
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={sectionData}
         keyExtractor={(item) => item.date}
         contentContainerStyle={styles.listContent}
@@ -575,7 +577,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 24,
+    paddingBottom: 80,
   },
   emptyState: {
     marginTop: 80,

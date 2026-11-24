@@ -5,17 +5,15 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { createCustomerDeposit, getCurrentSavingsCustomers } from '@/services/customers';
 import { usePaymentsStore } from '@/store/paymentsStore';
@@ -167,11 +165,8 @@ export default function RecordDepositScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
-    >
-      <ScrollView contentContainerStyle={styles.content}>
+    <View style={styles.container}>
+      <KeyboardAwareForm contentContainerStyle={styles.content}>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Client *</Text>
           {isLoadingCustomers ? (
@@ -267,7 +262,7 @@ export default function RecordDepositScreen() {
             <Text style={styles.submitButtonText}>Save Deposit</Text>
           )}
         </Pressable>
-      </ScrollView>
+      </KeyboardAwareForm>
 
       {/* Client Selection Modal */}
       <Modal
@@ -311,6 +306,8 @@ export default function RecordDepositScreen() {
           </View>
 
           <FlatList
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             data={filteredCustomers}
             keyExtractor={(item) => item.customerNo || item.customerId || String(Math.random())}
             contentContainerStyle={styles.clientListContent}
@@ -352,7 +349,7 @@ export default function RecordDepositScreen() {
           />
         </View>
       </Modal>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -495,6 +492,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 16,
     backgroundColor: '#FFFFFF',
+    color: Colors.textPrimary,
   },
   submitButton: {
     marginTop: 12,

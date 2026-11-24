@@ -1,30 +1,28 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { Picker } from '@react-native-picker/picker';
 
+import { CollectionMethodPicker, type CollectionMethod } from '@/components/collection-method-picker';
+import { FormTextInput, KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
-import { useSessionStore } from '@/store/sessionStore';
+import { registerLoanRepayment, sendLoanRepaymentStkPush } from '@/services/customers';
 import { useClientsStore } from '@/store/clientsStore';
-import { getPaymentMethods, PaymentMethod, registerLoanRepayment } from '@/services/customers';
-import { formatCurrency } from '@/utils/format';
-import { useEffect } from 'react';
+import { useSessionStore } from '@/store/sessionStore';
+import { formatCurrency, formatUgandaPhone } from '@/utils/format';
 
 export default function RepayLoanScreen() {
   const params = useLocalSearchParams<{
     id: string;
     loanId: string;
+    loanNo?: string;
     loanProduct: string;
     outstandingBalance: string;
   }>();
@@ -35,10 +33,8 @@ export default function RepayLoanScreen() {
   const client = clients.find((c) => c.id === params.id);
 
   const [amount, setAmount] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('');
-  const [reference, setReference] = useState('');
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
-  const [isLoadingMethods, setIsLoadingMethods] = useState(true);
+  const [collectionMethod, setCollectionMethod] = useState<CollectionMethod>('cash');
+  const [phoneNo, setPhoneNo] = useState(client?.phoneNumber || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -50,31 +46,22 @@ export default function RepayLoanScreen() {
   }, [client, navigation]);
 
   useEffect(() => {
-    loadPaymentMethods();
-  }, []);
-
-  const loadPaymentMethods = async () => {
-    setIsLoadingMethods(true);
-    try {
-      const methods = await getPaymentMethods();
-      setPaymentMethods(methods);
-      if (methods.length > 0) {
-        setPaymentMethod(methods[0].code || methods[0].name || '');
-      }
-    } catch (error) {
-    } finally {
-      setIsLoadingMethods(false);
+    if (client?.phoneNumber) {
+      setPhoneNo(client.phoneNumber);
     }
-  };
+  }, [client?.phoneNumber]);
 
   const outstandingBalance = parseFloat(params.outstandingBalance || '0');
   const repaymentAmount = parseFloat(amount || '0');
+  const formattedPhone = formatUgandaPhone(phoneNo);
+  const needsPhone = collectionMethod !== 'cash';
+  const loanNo = params.loanNo || params.loanId;
 
   const canSubmit = 
     amount.trim() !== '' &&
     repaymentAmount > 0 &&
     repaymentAmount <= outstandingBalance &&
-    paymentMethod.trim() !== '' &&
+    (!needsPhone || formattedPhone.length >= 12) &&
     !isSubmitting;
 
   const handleSubmit = async () => {
@@ -84,19 +71,36 @@ export default function RepayLoanScreen() {
 
     setIsSubmitting(true);
     try {
+      if (collectionMethod === 'cash') {
+        await registerLoanRepayment(loanNo, agentId, repaymentAmount);
+        Alert.alert(
+          'Success',
+          `Repayment of ${formatCurrency(repaymentAmount, 'UGX', 0)} has been recorded successfully.`,
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                router.back();
+              },
+            },
+          ]
+        );
+        return;
+      }
 
-      const result = await registerLoanRepayment(
-        params.loanId,
-        agentId,
+      const provider = collectionMethod === 'airtel' ? 'airtel' : 'mtn';
+      const providerLabel = collectionMethod === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+      const resultMessage = await sendLoanRepaymentStkPush(
+        provider,
+        loanNo,
+        formattedPhone,
         repaymentAmount
       );
 
-      if (typeof result === 'object' && result !== null) {
-      }
-
       Alert.alert(
-        'Success',
-        `Repayment of ${formatCurrency(repaymentAmount, 'UGX', 0)} has been recorded successfully.`,
+        'STK Push Sent',
+        resultMessage ||
+          `${providerLabel} prompt sent to ${formattedPhone}. Ask the customer to enter their PIN to complete the repayment.`,
         [
           {
             text: 'OK',
@@ -113,11 +117,7 @@ export default function RepayLoanScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
-    >
-      <ScrollView contentContainerStyle={styles.content}>
+    <KeyboardAwareForm style={styles.container} contentContainerStyle={styles.content}>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryTitle}>Loan Summary</Text>
           <View style={styles.summaryRow}>
@@ -151,44 +151,42 @@ export default function RepayLoanScreen() {
         </View>
 
         <View style={styles.formGroup}>
-          <Text style={styles.label}>Payment Method *</Text>
-          {isLoadingMethods ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="small" color={Colors.primary} />
-              <Text style={styles.loadingText}>Loading payment methods...</Text>
-            </View>
-          ) : (
-            <View style={styles.pickerWrapper}>
-              <Picker
-                selectedValue={paymentMethod}
-                onValueChange={setPaymentMethod}
-                style={styles.picker}
-                enabled={!isSubmitting}
-              >
-                <Picker.Item label="Select payment method" value="" />
-                {paymentMethods.map((method) => (
-                  <Picker.Item
-                    key={method.id || method.code || method.name}
-                    label={method.name || method.code || 'Unknown'}
-                    value={method.code || method.name || method.id || ''}
-                  />
-                ))}
-              </Picker>
-            </View>
-          )}
+          <Text style={styles.label}>Collection Method *</Text>
+          <CollectionMethodPicker
+            value={collectionMethod}
+            onChange={setCollectionMethod}
+            disabled={isSubmitting}
+          />
+          {needsPhone ? (
+            <Text style={styles.loadingText}>
+              The customer will receive a prompt on their phone to approve this repayment.
+            </Text>
+          ) : null}
         </View>
 
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Reference (optional)</Text>
-          <TextInput
-            value={reference}
-            onChangeText={setReference}
-            placeholder="Enter payment reference"
-            placeholderTextColor="#94A3B8"
-            style={styles.input}
-            editable={!isSubmitting}
-          />
-        </View>
+        {needsPhone && (
+          <View style={styles.formGroup}>
+            <Text style={styles.label}>Mobile Money Number *</Text>
+            <FormTextInput
+              value={phoneNo}
+              onChangeText={setPhoneNo}
+              placeholder="e.g. 2567XXXXXXXX"
+              placeholderTextColor="#94A3B8"
+              keyboardType="phone-pad"
+              style={styles.input}
+              editable={!isSubmitting}
+              cursorColor={Colors.primary}
+              selectionColor={Colors.primary}
+              blurOnSubmit={false}
+            />
+            {phoneNo.trim() !== '' && (
+              <Text style={styles.loadingText}>Sending to {formattedPhone}</Text>
+            )}
+            {phoneNo.trim() !== '' && formattedPhone.length < 12 && (
+              <Text style={styles.errorText}>Enter a valid Uganda phone number</Text>
+            )}
+          </View>
+        )}
 
         <Pressable
           onPress={handleSubmit}
@@ -202,11 +200,16 @@ export default function RepayLoanScreen() {
           {isSubmitting ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.submitButtonText}>Process Repayment</Text>
+            <Text style={styles.submitButtonText}>
+              {collectionMethod === 'cash'
+                ? 'Process Repayment'
+                : collectionMethod === 'airtel'
+                  ? 'Send Airtel STK Push'
+                  : 'Send MTN MoMo STK Push'}
+            </Text>
           )}
         </Pressable>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareForm>
   );
 }
 
@@ -215,10 +218,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8FAFC',
   },
+  scroll: {
+    flex: 1,
+  },
   content: {
     padding: 20,
-    paddingBottom: 32,
+    paddingBottom: 160,
     gap: 20,
+    flexGrow: 1,
   },
   summaryCard: {
     backgroundColor: Colors.surface,
@@ -267,6 +274,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 16,
     backgroundColor: '#FFFFFF',
+    color: Colors.textPrimary,
   },
   errorText: {
     fontSize: 12,

@@ -2,10 +2,7 @@ import { useState, useEffect } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,6 +11,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { resetPassword } from '@/services/auth';
 
@@ -101,11 +99,11 @@ export default function ResetPasswordScreen() {
     newPassword !== confirmPassword;
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardAwareForm
       style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <Pressable style={styles.backButton} onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={24} color={Colors.primary} />
@@ -241,8 +239,7 @@ export default function ResetPasswordScreen() {
             <Text style={styles.backToLoginText}>Back to Sign In</Text>
           </Pressable>
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareForm>
   );
 }
 

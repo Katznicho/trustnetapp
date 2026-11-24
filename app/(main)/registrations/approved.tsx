@@ -86,6 +86,8 @@ export default function ApprovedRegistrationsScreen() {
   return (
     <View style={[styles.container, { paddingTop: Math.max(insets.top, 20) }]}>
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={filteredRegistrations}
         keyExtractor={(item, index) => item.registrationNo || `registration-${index}`}
         contentContainerStyle={styles.listContent}
@@ -212,7 +214,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingBottom: 80,
   },
   header: {
     paddingVertical: 16,

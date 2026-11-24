@@ -135,6 +135,8 @@ export default function LoansScreen() {
       </View>
 
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={filteredLoans}
         keyExtractor={(item, index) => {
           const loanNo = (item as any).loanNo;
@@ -227,6 +229,10 @@ export default function LoansScreen() {
                         loanNo: (item as any).loanNo,
                         customerName: (item as any).customerName || '',
                         loanProduct: (item as any).loanProductName || '',
+                        loanAmount: String((item as any).loanAmount || ''),
+                        balance: String((item as any).balance || ''),
+                        phoneNo: (item as any).phoneNo || (item as any).phoneNumber || (item as any).customerPhoneNo || '',
+                        customerNo: (item as any).customerNo || '',
                       },
                     });
                   }}
@@ -344,7 +350,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 16,
-    paddingBottom: 24,
+    paddingBottom: 80,
     gap: 12,
   },
   emptyState: {

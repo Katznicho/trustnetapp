@@ -5,17 +5,15 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { useClientsStore } from '@/store/clientsStore';
 import { usePaymentsStore } from '@/store/paymentsStore';
@@ -110,11 +108,8 @@ export default function RecordPaymentScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
-    >
-      <ScrollView contentContainerStyle={styles.content}>
+    <View style={styles.container}>
+      <KeyboardAwareForm contentContainerStyle={styles.content}>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Client *</Text>
           {isLoadingAll ? (
@@ -221,7 +216,7 @@ export default function RecordPaymentScreen() {
             <Text style={styles.submitButtonText}>Save payment</Text>
           )}
         </Pressable>
-      </ScrollView>
+      </KeyboardAwareForm>
 
       {/* Client Selection Modal */}
       <Modal
@@ -265,6 +260,8 @@ export default function RecordPaymentScreen() {
           </View>
 
           <FlatList
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             data={filteredClients}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.clientListContent}
@@ -306,7 +303,7 @@ export default function RecordPaymentScreen() {
           />
         </View>
       </Modal>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -444,6 +441,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 16,
     backgroundColor: '#FFFFFF',
+    color: Colors.textPrimary,
   },
   modalContainer: {
     flex: 1,

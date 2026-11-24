@@ -7,17 +7,16 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { createCustomer, getSalutations, sendCustomerRegistrationEmailOTP, sendCustomerRegistrationSMSOTP, type Salutation } from '@/services/customers';
 import { useClientsStore } from '@/store/clientsStore';
@@ -422,11 +421,8 @@ export default function ClientCreateScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
-    >
-      <ScrollView contentContainerStyle={styles.content}>
+    <View style={styles.container}>
+      <KeyboardAwareForm contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <Pressable style={styles.backButton} onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={24} color={Colors.primary} />
@@ -721,7 +717,7 @@ export default function ClientCreateScreen() {
 
         {/* Extra spacing at bottom for better scrolling */}
         <View style={{ height: 40 }} />
-      </ScrollView>
+      </KeyboardAwareForm>
 
       {/* Image Source Selection Modal */}
       <Modal
@@ -788,7 +784,7 @@ export default function ClientCreateScreen() {
           </View>
         </Pressable>
       </Modal>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

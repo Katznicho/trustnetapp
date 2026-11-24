@@ -1,10 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,6 +11,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { verifyCustomerRegistrationSMSOTP, verifyCustomerRegistrationEmailOTP } from '@/services/customers';
 
@@ -284,11 +282,7 @@ export default function VerifyPhoneScreen() {
   const isEmailOtpComplete = emailOtp.every((digit) => digit !== '');
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
-    >
-      <ScrollView contentContainerStyle={styles.content}>
+    <KeyboardAwareForm style={styles.container} contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <Pressable style={styles.backButton} onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={24} color={Colors.primary} />
@@ -420,8 +414,7 @@ export default function VerifyPhoneScreen() {
             <Text style={styles.timerText}>Resend in {timer}s</Text>
           )}
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareForm>
   );
 }
 

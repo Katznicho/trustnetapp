@@ -892,6 +892,59 @@ export async function registerLoanRepayment(
   }
 }
 
+export type StkProvider = 'airtel' | 'mtn';
+
+function getStkResultMessage(data: any, fallback: string): string {
+  if (typeof data === 'string' && data.trim()) {
+    return data;
+  }
+  if (data && typeof data === 'object') {
+    return data.message || data.Message || data.status || data.Status || fallback;
+  }
+  return fallback;
+}
+
+/**
+ * Send Airtel Money or MTN MoMo STK push for a loan repayment
+ */
+export async function sendLoanRepaymentStkPush(
+  provider: StkProvider,
+  loanNo: string,
+  phoneNo: string,
+  payAmount: number
+): Promise<string> {
+  const endpoint =
+    provider === 'airtel' ? '/SendAirtelMoneyLoanRepayment' : '/SendMTNMoMoLoanRepayment';
+  const providerLabel = provider === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+
+  try {
+    const response = await api.post(
+      endpoint,
+      {
+        loanNo,
+        phoneNo,
+        payAmount,
+      },
+      { timeout: 90_000 }
+    );
+
+    if (response.data.response === 'error') {
+      throw new Error(response.data.message || `Failed to send ${providerLabel} STK push`);
+    }
+
+    return getStkResultMessage(
+      response.data.data,
+      `${providerLabel} STK push sent. Ask the customer to approve the payment on their phone.`
+    );
+  } catch (error: any) {
+    const message =
+      error.response?.data?.message ||
+      error.message ||
+      `Failed to send ${providerLabel} STK push`;
+    throw new Error(message);
+  }
+}
+
 /**
  * Get loan repayment history for an agent
  */

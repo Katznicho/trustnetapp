@@ -93,6 +93,13 @@ export default function LoanDetailsScreen() {
         Interest: String(interest),
         balance: String(outstandingBalance),
         endDate: (loan as any).endDate || loan.dueDate || '',
+        phoneNo:
+          (loan as any).phoneNo ||
+          (loan as any).phoneNumber ||
+          (loan as any).customerPhoneNo ||
+          client?.phoneNumber ||
+          '',
+        customerNo: (loan as any).customerNo || loan.customerNo || client?.customerNo || '',
       },
     });
   };

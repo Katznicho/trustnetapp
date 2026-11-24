@@ -5,16 +5,14 @@ import * as SecureStore from 'expo-secure-store';
 import { useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { usePasswordLockStore } from '@/store/passwordLockStore';
 import { useSessionStore } from '@/store/sessionStore';
@@ -80,16 +78,11 @@ export function PasswordLockScreen() {
   const isDisabled = isVerifying || !password.trim();
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardAwareForm
       style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
-      keyboardVerticalOffset={Platform.select({ ios: 0, android: 20 })}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
     >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
         <View style={styles.card}>
         <View style={styles.logoContainer}>
           <Image
@@ -173,8 +166,7 @@ export function PasswordLockScreen() {
           <Text style={styles.logoutButtonText}>Sign Out</Text>
         </Pressable>
       </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardAwareForm>
   );
 }
 

@@ -1,10 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,6 +10,7 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { forgotPassword } from '@/services/auth';
 
@@ -69,11 +67,11 @@ export default function ForgotPasswordScreen() {
   const isDisabled = isSubmitting || !username.trim();
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardAwareForm
       style={styles.container}
-      behavior={Platform.select({ ios: 'padding', android: undefined })}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <Pressable style={styles.backButton} onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={24} color={Colors.primary} />
@@ -128,8 +126,7 @@ export default function ForgotPasswordScreen() {
             <Text style={styles.backToLoginText}>Back to Sign In</Text>
           </Pressable>
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAwareForm>
   );
 }
 

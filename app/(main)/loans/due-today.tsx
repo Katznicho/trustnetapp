@@ -117,6 +117,8 @@ export default function LoansDueTodayScreen() {
       </View>
 
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={filteredLoans}
         keyExtractor={(item: any, index) => {
           const loanNo = item.loanNo;
@@ -267,7 +269,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 16,
-    paddingBottom: 24,
+    paddingBottom: 80,
     gap: 12,
   },
   emptyState: {

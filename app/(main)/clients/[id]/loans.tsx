@@ -77,13 +77,17 @@ export default function ClientLoansScreen() {
   };
 
   const handleRepayment = (loan: Loan) => {
+    const loanNo = (loan as any).loanNo || loan.id || loan.loanId || '';
+    const outstanding =
+      (loan as any).balance ?? loan.outstandingBalance ?? 0;
     router.push({
       pathname: '/(main)/clients/[id]/repay',
       params: {
         id: clientId,
-        loanId: loan.id || loan.loanId || '',
-        loanProduct: loan.loanProduct || '',
-        outstandingBalance: loan.outstandingBalance?.toString() || '0',
+        loanId: loanNo,
+        loanNo,
+        loanProduct: (loan as any).loanProductName || loan.loanProduct || '',
+        outstandingBalance: String(outstanding),
       },
     });
   };
@@ -100,6 +104,8 @@ export default function ClientLoansScreen() {
   return (
     <View style={styles.container}>
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={clientLoans}
         keyExtractor={(item) => item.id || item.loanId || `loan-${Date.now()}`}
         contentContainerStyle={styles.listContent}
@@ -205,7 +211,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 16,
-    paddingBottom: 24,
+    paddingBottom: 80,
     gap: 12,
   },
   emptyState: {
