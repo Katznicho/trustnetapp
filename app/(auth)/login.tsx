@@ -29,30 +29,22 @@ export default function LoginScreen() {
   const isSubmitting = status === 'loading';
 
   const handleSubmit = async () => {
-     console.log('=== HANDLE SUBMIT CALLED ===', username, password);
     setError(null);
 
     try {
-      console.log('=== CALLING signIn FROM STORE ===');
       await signIn(username.trim(), password);
-      console.log('=== signIn COMPLETED ===');
       
       // Store password directly as backup (in case store function doesn't work)
-      console.log('=== STORING PASSWORD IN LOGIN SCREEN ===', password);
       await SecureStore.setItemAsync('emicon-stored-password', password);
       const verify = await SecureStore.getItemAsync('emicon-stored-password');
-      console.log('=== PASSWORD STORED ===', verify ? 'YES' : 'NO', verify);
       
       // Check if app should be locked
       const isLocked = usePasswordLockStore.getState().isLocked;
-      console.log('=== AFTER LOGIN - isLocked:', isLocked);
       
       if (isLocked) {
         // App is locked, don't navigate - lock screen will show
-        console.log('=== APP IS LOCKED - STAYING ON LOGIN ===');
       } else {
         // App is unlocked, navigate to dashboard
-        console.log('=== APP IS UNLOCKED - NAVIGATING TO DASHBOARD ===');
         router.replace('/(main)/(tabs)/dashboard');
       }
     } catch (err) {
@@ -80,7 +72,7 @@ export default function LoginScreen() {
         <View style={styles.card}>
         <View style={styles.logoContainer}>
           <Image
-            source={require('@/assets/icons/web/icon-512.png')}
+            source={require('@/assets/icon.png')}
             style={styles.logo}
             contentFit="contain"
           />

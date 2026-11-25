@@ -1,17 +1,96 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FlatList,
+  ListRenderItem,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
+import { SegmentedControl, StateView } from '@/components/ui';
 import { Colors } from '@/constants/colors';
 import { getLoanRepaymentHistory, getSavingsDepositHistory } from '@/services/customers';
 import { useLoansStore } from '@/store/loansStore';
 import { usePaymentsStore } from '@/store/paymentsStore';
 import { useSessionStore } from '@/store/sessionStore';
-import { Deposit } from '@/types';
 import { formatCurrency } from '@/utils/format';
 
 type TabType = 'repayments' | 'deposits';
+
+type TxRowData = { type: 'tx'; key: string; item: any; first: boolean; last: boolean };
+type PaymentRow = { type: 'header'; key: string; label: string } | TxRowData;
+
+const REPAYMENT_DATE_FIELDS = ['postingDate', 'dateTimeSubmitted', 'paidAt', 'repaymentDate', 'date', 'createdAt'];
+const DEPOSIT_DATE_FIELDS = ['postingDate', 'depositedAt', 'depositDate', 'date', 'dateTimeSubmitted', 'createdAt'];
+const EMPTY_DATE = '0001-01-01T00:00:00.0000000';
+
+/** Item timestamp; missing or invalid dates (e.g. 0001-01-01) count as "now", as before. */
+function itemTimestamp(item: any, fields: string[], now: number): number {
+  const dateStr = fields.map((field) => item?.[field]).find(Boolean);
+  if (!dateStr || dateStr === EMPTY_DATE) return now;
+  const date = new Date(dateStr);
+  const ts = date.getTime();
+  if (isNaN(ts) || date.getFullYear() < 1900) return now;
+  return ts;
+}
+
+const txKey = (item: any, index: number) =>
+  `${item?.transactionNo || item?.id || item?.repaymentId || item?.depositId || 'tx'}-${index}`;
+const rowKey = (row: PaymentRow) => row.key;
+
+const TxRow = memo(function TxRow({
+  item,
+  isRepayment,
+  first,
+  last,
+  onPress,
+}: {
+  item: any;
+  isRepayment: boolean;
+  first: boolean;
+  last: boolean;
+  onPress: (item: any) => void;
+}) {
+  const name = item.customerName || item.clientName || item.name || 'N/A';
+  const reference = item.transactionNo || item.reference || item.referenceNumber || item.repaymentReference || '—';
+  const amount = item.amount || parseFloat(item.repaymentAmount) || 0;
+  const subtitle = isRepayment
+    ? [item.loanProductName || item.loanProduct, item.loanNo].filter(Boolean).join(' · ') || reference
+    : [reference, item.customerNo].filter((v) => v && v !== '—').join(' · ') || '—';
+
+  return (
+    <Pressable
+      disabled={!isRepayment}
+      onPress={() => onPress(item)}
+      style={({ pressed }) => [
+        styles.txRow,
+        first && styles.txRowFirst,
+        last ? styles.txRowLast : styles.txRowBorder,
+        pressed && styles.txRowPressed,
+      ]}
+    >
+      <View style={[styles.txIcon, isRepayment ? styles.txIconRepay : styles.txIconDeposit]}>
+        <Ionicons name={isRepayment ? 'arrow-down' : 'arrow-up'} size={16} color={isRepayment ? '#047857' : Colors.secondary} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.txName} numberOfLines={1}>
+          {name}
+        </Text>
+        <Text style={styles.txMeta} numberOfLines={1}>
+          {subtitle}
+        </Text>
+      </View>
+      <Text style={styles.txAmount}>{formatCurrency(amount, 'UGX', 0)}</Text>
+    </Pressable>
+  );
+});
 
 export default function PaymentsScreen() {
   const agent = useSessionStore((state) => state.agent);
@@ -86,12 +165,6 @@ export default function PaymentsScreen() {
     }
   };
 
-  useEffect(() => {
-  }, []);
-
-  useEffect(() => {
-  }, [activeTab, payments, deposits, repaymentHistory, depositHistory, totalCollected, totalDeposits]);
-
   const fetchDepositHistory = async () => {
     if (!agentId) {
       return;
@@ -139,274 +212,143 @@ export default function PaymentsScreen() {
         ? depositHistory.reduce((sum, d) => sum + (d.amount || 0), 0)
         : totalDeposits);
 
-  const groupedData = useMemo(() => {
-    if (activeTab === 'repayments') {
-      // Use repayment history if available, otherwise use local payments
-      const dataToGroup = repaymentHistory.length > 0 ? repaymentHistory : payments;
-      return dataToGroup.reduce<Record<string, any[]>>((acc, item) => {
-        // API format: prioritize postingDate, then dateTimeSubmitted, local payments use paidAt
-        const dateStr = item.postingDate || item.dateTimeSubmitted || item.paidAt || item.repaymentDate || item.date || item.createdAt || new Date().toISOString();
-        // Handle invalid dates (like "0001-01-01T00:00:00.0000000")
-        let dateKey: string;
-        try {
-          const date = new Date(dateStr);
-          if (isNaN(date.getTime()) || date.getFullYear() < 1900 || dateStr === '0001-01-01T00:00:00.0000000') {
-            // Invalid date, use today
-            dateKey = new Date().toDateString();
-          } else {
-            dateKey = date.toDateString();
-          }
-        } catch {
-          dateKey = new Date().toDateString();
-        }
-        acc[dateKey] = acc[dateKey] ? [...acc[dateKey], item] : [item];
-        return acc;
-      }, {});
-    } else {
-      // Use deposit history from API if available, otherwise use local deposits
-      const dataToGroup = depositHistory.length > 0 ? depositHistory : deposits;
-      return dataToGroup.reduce<Record<string, any[]>>((acc, item) => {
-        // API format: prioritize postingDate, then other date fields
-        const dateStr = item.postingDate || item.depositedAt || item.depositDate || item.date || item.dateTimeSubmitted || item.createdAt || new Date().toISOString();
-        // Handle invalid dates
-        let dateKey: string;
-        try {
-          const date = new Date(dateStr);
-          if (isNaN(date.getTime()) || date.getFullYear() < 1900 || dateStr === '0001-01-01T00:00:00.0000000') {
-            dateKey = new Date().toDateString();
-          } else {
-            dateKey = date.toDateString();
-          }
-        } catch {
-          dateKey = new Date().toDateString();
-        }
-        acc[dateKey] = acc[dateKey] ? [...acc[dateKey], item] : [item];
-        return acc;
-      }, {});
-    }
+  // Group by day (newest first) and flatten into header + transaction rows so every
+  // transaction is its own virtualized cell. Timestamps are parsed once per item.
+  const listRows = useMemo<PaymentRow[]>(() => {
+    const isRepay = activeTab === 'repayments';
+    const source: any[] = isRepay
+      ? repaymentHistory.length > 0 ? repaymentHistory : payments
+      : depositHistory.length > 0 ? depositHistory : deposits;
+    const fields = isRepay ? REPAYMENT_DATE_FIELDS : DEPOSIT_DATE_FIELDS;
+    const now = Date.now();
+
+    const sorted = source
+      .map((item) => ({ item, ts: itemTimestamp(item, fields, now) }))
+      .sort((x, y) => y.ts - x.ts);
+
+    const rows: PaymentRow[] = [];
+    let currentDay: string | null = null;
+    sorted.forEach(({ item, ts }, index) => {
+      const day = new Date(ts).toDateString();
+      if (day !== currentDay) {
+        if (rows.length > 0) (rows[rows.length - 1] as TxRowData).last = true;
+        rows.push({ type: 'header', key: `h-${day}`, label: formatSectionDate(day) });
+        currentDay = day;
+        rows.push({ type: 'tx', key: txKey(item, index), item, first: true, last: false });
+      } else {
+        rows.push({ type: 'tx', key: txKey(item, index), item, first: false, last: false });
+      }
+    });
+    if (rows.length > 0) (rows[rows.length - 1] as TxRowData).last = true;
+    return rows;
   }, [activeTab, payments, deposits, repaymentHistory, depositHistory]);
 
-  const sectionData = Object.entries(groupedData)
-    .map(([date, items]) => ({
-      date,
-      items: items.sort((a: any, b: any) => {
-        const getRepaymentDate = (item: any) => {
-          const dateStr = item.postingDate || item.dateTimeSubmitted || item.paidAt || item.repaymentDate || item.date || item.createdAt || new Date().toISOString();
-          const date = new Date(dateStr);
-          return (isNaN(date.getTime()) || date.getFullYear() < 1900 || dateStr === '0001-01-01T00:00:00.0000000') ? new Date() : date;
-        };
-        const getDepositDate = (item: any) => {
-          const dateStr = item.postingDate || item.depositedAt || item.depositDate || item.date || item.dateTimeSubmitted || item.createdAt || new Date().toISOString();
-          const date = new Date(dateStr);
-          return (isNaN(date.getTime()) || date.getFullYear() < 1900 || dateStr === '0001-01-01T00:00:00.0000000') ? new Date() : date;
-        };
-        const dateA = activeTab === 'repayments' 
-          ? getRepaymentDate(a).getTime()
-          : getDepositDate(a).getTime();
-        const dateB = activeTab === 'repayments'
-          ? getRepaymentDate(b).getTime()
-          : getDepositDate(b).getTime();
-        return dateB - dateA;
-      }),
-    }))
-    .sort(
-      (a, b) => {
-        const getRepaymentDate = (item: any) => {
-          const dateStr = item.postingDate || item.dateTimeSubmitted || item.paidAt || item.repaymentDate || item.date || item.createdAt || new Date().toISOString();
-          const date = new Date(dateStr);
-          return (isNaN(date.getTime()) || date.getFullYear() < 1900 || dateStr === '0001-01-01T00:00:00.0000000') ? new Date() : date;
-        };
-        const getDepositDate = (item: any) => {
-          const dateStr = item.postingDate || item.depositedAt || item.depositDate || item.date || item.dateTimeSubmitted || item.createdAt || new Date().toISOString();
-          const date = new Date(dateStr);
-          return (isNaN(date.getTime()) || date.getFullYear() < 1900 || dateStr === '0001-01-01T00:00:00.0000000') ? new Date() : date;
-        };
-        const dateA = activeTab === 'repayments'
-          ? getRepaymentDate(a.items[0]).getTime()
-          : getDepositDate(a.items[0]).getTime();
-        const dateB = activeTab === 'repayments'
-          ? getRepaymentDate(b.items[0]).getTime()
-          : getDepositDate(b.items[0]).getTime();
-        return dateB - dateA;
-      }
-    );
+  const openRepayment = useCallback((item: any) => {
+    setSelectedRepayment(item);
+    setShowRepaymentDetails(true);
+  }, []);
 
+  const renderRow = useCallback<ListRenderItem<PaymentRow>>(
+    ({ item }) =>
+      item.type === 'header' ? (
+        <Text style={styles.sectionDate}>{item.label}</Text>
+      ) : (
+        <TxRow
+          item={item.item}
+          isRepayment={activeTab === 'repayments'}
+          first={item.first}
+          last={item.last}
+          onPress={openRepayment}
+        />
+      ),
+    [activeTab, openRepayment],
+  );
+
+
+  const isRepayments = activeTab === 'repayments';
+  const isLoadingCurrent = isRepayments ? isLoadingRepayments : isLoadingDeposits;
+  const itemCount = currentData.length;
+
+  const formatPostingDate = (dateStr?: string) => {
+    if (!dateStr || dateStr === '0001-01-01T00:00:00.0000000') return '—';
+    const date = new Date(dateStr);
+    if (isNaN(date.getTime())) return '—';
+    return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+
+  const header = (
+    <View style={styles.headerBlock}>
+      <SegmentedControl
+        value={activeTab}
+        onChange={setActiveTab}
+        options={[
+          { value: 'repayments', label: 'Repayments' },
+          { value: 'deposits', label: 'Deposits' },
+        ]}
+      />
+
+      <View style={styles.summaryCard}>
+        <View style={styles.summaryTop}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.summaryLabel}>Total {isRepayments ? 'collected' : 'deposited'}</Text>
+            <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+              {formatCurrency(currentTotal, 'UGX', 0)}
+            </Text>
+            <Text style={styles.summarySub}>
+              {itemCount} {isRepayments ? (itemCount === 1 ? 'repayment' : 'repayments') : itemCount === 1 ? 'deposit' : 'deposits'}
+            </Text>
+          </View>
+          <View style={styles.summaryIcon}>
+            <Ionicons name={isRepayments ? 'trending-down' : 'trending-up'} size={22} color="#7DD3FC" />
+          </View>
+        </View>
+        <Pressable
+          style={({ pressed }) => [styles.recordButton, pressed && { opacity: 0.9 }]}
+          onPress={() =>
+            router.push(isRepayments ? '/(main)/payments/record-repayment' : '/(main)/payments/record-deposit')
+          }
+        >
+          <Ionicons name="add" size={18} color={Colors.primary} />
+          <Text style={styles.recordButtonText}>Record {isRepayments ? 'repayment' : 'deposit'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
 
   return (
     <View style={styles.container}>
-      {/* Tab Switcher */}
-      <View style={styles.tabContainer}>
-        <Pressable
-          style={[styles.tab, activeTab === 'repayments' && styles.tabActive]}
-          onPress={() => setActiveTab('repayments')}
-        >
-          <Text style={[styles.tabText, activeTab === 'repayments' && styles.tabTextActive]}>
-            Repayments
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.tab, activeTab === 'deposits' && styles.tabActive]}
-          onPress={() => setActiveTab('deposits')}
-        >
-          <Text style={[styles.tabText, activeTab === 'deposits' && styles.tabTextActive]}>
-            Deposits
-          </Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>
-            {activeTab === 'repayments' ? 'Repayments' : 'Deposits'}
-          </Text>
-          <Text style={styles.subtitle}>
-            Total {activeTab === 'repayments' ? 'collected' : 'deposited'}: {formatCurrency(currentTotal, 'UGX', 0)}
-          </Text>
-        </View>
-        {activeTab === 'deposits' && (
-          <Pressable
-            style={styles.recordButton}
-            onPress={() => router.push('/(main)/payments/record-deposit')}
-          >
-            <Ionicons name="add-circle-outline" size={20} color={Colors.textInverse} />
-            <Text style={styles.recordButtonText}>Record Deposit</Text>
-          </Pressable>
-        )}
-        {activeTab === 'repayments' && (
-          <Pressable
-            style={styles.recordButton}
-            onPress={() => router.push('/(main)/payments/record-repayment')}
-          >
-            <Ionicons name="add-circle-outline" size={20} color={Colors.textInverse} />
-            <Text style={styles.recordButtonText}>Record Repayment</Text>
-          </Pressable>
-        )}
-      </View>
-
-      {((isLoadingRepayments && activeTab === 'repayments') || (isLoadingDeposits && activeTab === 'deposits')) ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>
-            Loading {activeTab === 'repayments' ? 'repayment' : 'deposit'} history...
-          </Text>
-      </View>
-      ) : (
       <FlatList
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        data={sectionData}
-        keyExtractor={(item) => item.date}
+        data={isLoadingCurrent ? [] : listRows}
+        keyExtractor={rowKey}
+        renderItem={renderRow}
+        initialNumToRender={14}
+        maxToRenderPerBatch={14}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
+        ListHeaderComponent={header}
         contentContainerStyle={styles.listContent}
-        ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>
-              No {activeTab === 'repayments' ? 'repayments' : 'deposits'} logged
-            </Text>
-            <Text style={styles.emptySubtitle}>
-              No {activeTab === 'repayments' ? 'repayments' : 'deposits'} found for this period.
-            </Text>
-          </View>
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoadingCurrent && listRows.length > 0}
+            onRefresh={isRepayments ? fetchRepaymentHistory : fetchDepositHistory}
+            tintColor={Colors.primary}
+          />
         }
-        renderItem={({ item }) => (
-          <View style={styles.section}>
-            <Text style={styles.sectionDate}>{item.date}</Text>
-            {item.items.map((itemData: any, index: number) => {
-              // Repayments API format: transactionNo, customerName, loanNo, loanProductName, amount, dateTimeSubmitted
-              // Deposits API format: (to be determined from response, but similar structure expected)
-              const name = activeTab === 'repayments'
-                ? itemData.customerName || itemData.clientName || itemData.name || 'N/A'
-                : itemData.customerName || itemData.clientName || (itemData as Deposit).clientName || (itemData as Deposit).customerName || 'N/A';
-              const reference = activeTab === 'repayments'
-                ? itemData.transactionNo || itemData.reference || itemData.referenceNumber || itemData.repaymentReference || '—'
-                : itemData.transactionNo || itemData.reference || itemData.referenceNumber || (itemData as Deposit).reference || (itemData as Deposit).referenceNumber || '—';
-              const amount = activeTab === 'repayments'
-                ? itemData.amount || parseFloat(itemData.repaymentAmount) || 0
-                : itemData.amount || (itemData as Deposit).amount || 0;
-              const key = activeTab === 'repayments'
-                ? itemData.transactionNo || itemData.id || itemData.repaymentId || `repayment-${index}`
-                : itemData.transactionNo || itemData.id || itemData.depositId || `deposit-${index}`;
-              
-              return (
-                <View key={key} style={styles.paymentCardContainer}>
-                  <Pressable
-                    style={styles.paymentCard}
-                    onPress={() => {
-                      if (activeTab === 'repayments') {
-                        setSelectedRepayment(itemData);
-                        setShowRepaymentDetails(true);
-                      }
-                    }}
-                  >
-                  <View style={styles.cardHeader}>
-                    <Text style={styles.clientName}>
-                      {name || 'N/A'}
-                    </Text>
-                    <Text style={styles.amount}>
-                        {formatCurrency(amount, 'UGX', 0)}
-                    </Text>
-                  </View>
-                  <View style={styles.cardMeta}>
-                      <Text style={styles.metaLabel}>
-                        {activeTab === 'repayments' ? 'Transaction No' : 'Reference'}
-                      </Text>
-                    <Text style={styles.metaValue}>
-                      {reference || '—'}
-                    </Text>
-                  </View>
-                    {activeTab === 'repayments' && (itemData.loanProductName || itemData.loanProduct) && (
-                      <View style={styles.cardMeta}>
-                        <Text style={styles.metaLabel}>Loan Product</Text>
-                        <Text style={styles.metaValue}>
-                          {itemData.loanProductName || itemData.loanProduct}
-                        </Text>
-                      </View>
-                    )}
-                    {activeTab === 'repayments' && itemData.loanNo && (
-                      <View style={styles.cardMeta}>
-                        <Text style={styles.metaLabel}>Loan No</Text>
-                        <Text style={styles.metaValue}>
-                          {itemData.loanNo}
-                        </Text>
-                      </View>
-                    )}
-                    {(itemData.postingDate || itemData.dateTimeSubmitted || itemData.date) && (
-                      <View style={styles.cardMeta}>
-                        <Text style={styles.metaLabel}>Posting Date</Text>
-                        <Text style={styles.metaValue}>
-                          {(() => {
-                            const dateStr = itemData.postingDate || itemData.dateTimeSubmitted || itemData.date;
-                            if (!dateStr || dateStr === '0001-01-01T00:00:00.0000000') return '—';
-                            try {
-                              const date = new Date(dateStr);
-                              if (isNaN(date.getTime())) return '—';
-                              return date.toLocaleDateString('en-US', {
-                                year: 'numeric',
-                                month: 'short',
-                                day: 'numeric',
-                              });
-                            } catch {
-                              return '—';
-                            }
-                          })()}
-                        </Text>
-                      </View>
-                    )}
-                    {activeTab === 'deposits' && itemData.customerNo && (
-                      <View style={styles.cardMeta}>
-                        <Text style={styles.metaLabel}>Customer No</Text>
-                        <Text style={styles.metaValue}>
-                          {itemData.customerNo}
-                        </Text>
-                      </View>
-                    )}
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
-        )}
+        ListEmptyComponent={
+          isLoadingCurrent ? (
+            <StateView loading message={`Loading ${isRepayments ? 'repayment' : 'deposit'} history…`} />
+          ) : (
+            <StateView
+              icon={isRepayments ? 'receipt-outline' : 'wallet-outline'}
+              title={`No ${isRepayments ? 'repayments' : 'deposits'} yet`}
+              message={`${isRepayments ? 'Repayments' : 'Deposits'} you record will appear here.`}
+            />
+          )
+        }
       />
-      )}
 
       {/* Repayment Details Modal */}
       <Modal
@@ -420,87 +362,53 @@ export default function PaymentsScreen() {
       >
         <View style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Repayment Details</Text>
+            <Text style={styles.modalTitle}>Repayment details</Text>
             <Pressable
               style={styles.modalCloseButton}
+              hitSlop={8}
               onPress={() => {
                 setShowRepaymentDetails(false);
                 setSelectedRepayment(null);
               }}
             >
-              <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              <Ionicons name="close" size={20} color={Colors.textPrimary} />
             </Pressable>
           </View>
 
           {selectedRepayment && (
-            <ScrollView style={styles.modalContent} contentContainerStyle={styles.modalContentContainer}>
+            <ScrollView contentContainerStyle={styles.modalContentContainer}>
+              <View style={styles.receiptHero}>
+                <View style={styles.receiptIcon}>
+                  <Ionicons name="checkmark" size={26} color="#047857" />
+                </View>
+                <Text style={styles.receiptAmount}>{formatCurrency(selectedRepayment.amount || 0, 'UGX', 0)}</Text>
+                <Text style={styles.receiptName}>
+                  {selectedRepayment.customerName || selectedRepayment.clientName || 'N/A'}
+                </Text>
+              </View>
+
               <View style={styles.detailCard}>
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Customer Name</Text>
-                  <Text style={styles.detailValue}>
-                    {selectedRepayment.customerName || selectedRepayment.clientName || 'N/A'}
-                  </Text>
-                </View>
-
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Transaction No</Text>
-                  <Text style={styles.detailValue}>
-                    {selectedRepayment.transactionNo || selectedRepayment.reference || '—'}
-                  </Text>
-                </View>
-
-                <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>Amount</Text>
-                  <Text style={[styles.detailValue, styles.detailAmount]}>
-                    {formatCurrency(selectedRepayment.amount || 0, 'UGX', 0)}
-                  </Text>
-                </View>
-
-                {selectedRepayment.loanNo && (
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Loan No</Text>
-                    <Text style={styles.detailValue}>{selectedRepayment.loanNo}</Text>
-                  </View>
-                )}
-
-                {(selectedRepayment.loanProductName || selectedRepayment.loanProduct) && (
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Loan Product</Text>
-                    <Text style={styles.detailValue}>
-                      {selectedRepayment.loanProductName || selectedRepayment.loanProduct}
-                    </Text>
-                  </View>
-                )}
-
-                {selectedRepayment.customerNo && (
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Customer No</Text>
-                    <Text style={styles.detailValue}>{selectedRepayment.customerNo}</Text>
-                  </View>
-                )}
-
-                {(selectedRepayment.postingDate || selectedRepayment.dateTimeSubmitted || selectedRepayment.date) && (
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Posting Date</Text>
-                    <Text style={styles.detailValue}>
-                      {(() => {
-                        const dateStr = selectedRepayment.postingDate || selectedRepayment.dateTimeSubmitted || selectedRepayment.date;
-                        if (!dateStr || dateStr === '0001-01-01T00:00:00.0000000') return '—';
-                        try {
-                          const date = new Date(dateStr);
-                          if (isNaN(date.getTime())) return '—';
-                          return date.toLocaleDateString('en-US', {
-                            year: 'numeric',
-                            month: 'short',
-                            day: 'numeric',
-                          });
-                        } catch {
-                          return '—';
-                        }
-                      })()}
-                    </Text>
-                  </View>
-                )}
+                {[
+                  ['Transaction no', selectedRepayment.transactionNo || selectedRepayment.reference],
+                  ['Loan no', selectedRepayment.loanNo],
+                  ['Loan product', selectedRepayment.loanProductName || selectedRepayment.loanProduct],
+                  ['Customer no', selectedRepayment.customerNo],
+                  [
+                    'Posting date',
+                    formatPostingDate(
+                      selectedRepayment.postingDate || selectedRepayment.dateTimeSubmitted || selectedRepayment.date,
+                    ),
+                  ],
+                ]
+                  .filter(([, value]) => value)
+                  .map(([label, value], index, rows) => (
+                    <View key={label} style={[styles.detailRow, index < rows.length - 1 && styles.txRowBorder]}>
+                      <Text style={styles.detailLabel}>{label}</Text>
+                      <Text style={styles.detailValue} selectable>
+                        {value}
+                      </Text>
+                    </View>
+                  ))}
               </View>
             </ScrollView>
           )}
@@ -510,157 +418,148 @@ export default function PaymentsScreen() {
   );
 }
 
+function formatSectionDate(dateKey: string) {
+  const date = new Date(dateKey);
+  if (isNaN(date.getTime())) return dateKey;
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.background,
   },
-  tabContainer: {
-    flexDirection: 'row',
+  listContent: {
     paddingHorizontal: 16,
-    paddingTop: 16,
-    gap: 8,
+    paddingBottom: 32,
+    flexGrow: 1,
   },
-  tab: {
-    flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
-    alignItems: 'center',
+  headerBlock: {
+    gap: 12,
+    paddingTop: 4,
+    paddingBottom: 16,
   },
-  tabActive: {
+  summaryCard: {
+    padding: 18,
+    borderRadius: 18,
     backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    gap: 16,
   },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  tabTextActive: {
-    color: Colors.textInverse,
-  },
-  header: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
+  summaryTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: Colors.primary,
+  summaryLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: 'rgba(255,255,255,0.7)',
   },
-  subtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
+  summaryValue: {
     marginTop: 4,
+    fontSize: 26,
+    fontWeight: '800',
+    color: Colors.textInverse,
+    letterSpacing: -0.6,
+  },
+  summarySub: {
+    marginTop: 2,
+    fontSize: 13,
+    color: 'rgba(255,255,255,0.6)',
+  },
+  summaryIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   recordButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    backgroundColor: Colors.primary,
-  },
-  recordButtonText: {
-    color: Colors.textInverse,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  listContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 80,
-  },
-  emptyState: {
-    marginTop: 80,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    paddingHorizontal: 24,
-  },
-  section: {
-    marginBottom: 24,
-    gap: 12,
-  },
-  sectionDate: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  paymentCardContainer: {
-    marginBottom: 12,
+    paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: Colors.surface,
-    shadowColor: Colors.shadow,
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
-    overflow: 'hidden',
   },
-  paymentCard: {
-    padding: 16,
-    gap: 12,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  clientName: {
-    fontSize: 16,
-    fontWeight: '600',
+  recordButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
     color: Colors.primary,
   },
-  amount: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: Colors.secondary,
-  },
-  cardMeta: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  metaLabel: {
+  sectionDate: {
     fontSize: 12,
+    fontWeight: '700',
     color: Colors.textTertiary,
     textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginLeft: 4,
+    paddingTop: 10,
+    paddingBottom: 8,
   },
-  metaValue: {
-    fontSize: 14,
+  txRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    backgroundColor: Colors.surface,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: Colors.borderLight,
+  },
+  txRowFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  txRowLast: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    marginBottom: 10,
+  },
+  txRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  txRowPressed: {
+    backgroundColor: '#F4F7FB',
+  },
+  txIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  txIconRepay: {
+    backgroundColor: Colors.successLight,
+  },
+  txIconDeposit: {
+    backgroundColor: Colors.infoLight,
+  },
+  txName: {
+    fontSize: 15,
+    fontWeight: '600',
     color: Colors.textPrimary,
   },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 60,
-    gap: 12,
+  txMeta: {
+    marginTop: 2,
+    fontSize: 12,
+    color: Colors.textTertiary,
   },
-  loadingText: {
-    fontSize: 16,
-    color: Colors.textSecondary,
+  txAmount: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.textPrimary,
   },
   modalContainer: {
     flex: 1,
@@ -672,57 +571,73 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.borderLight,
-    backgroundColor: Colors.surface,
   },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Colors.textPrimary,
   },
   modalCloseButton: {
-    padding: 4,
-  },
-  modalContent: {
-    flex: 1,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#E9EEF5',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalContentContainer: {
     padding: 20,
+    paddingTop: 4,
     gap: 20,
+  },
+  receiptHero: {
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 12,
+  },
+  receiptIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.successLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  receiptAmount: {
+    fontSize: 30,
+    fontWeight: '800',
+    color: Colors.textPrimary,
+    letterSpacing: -0.8,
+  },
+  receiptName: {
+    fontSize: 15,
+    color: Colors.textSecondary,
   },
   detailCard: {
     backgroundColor: Colors.surface,
-    borderRadius: 12,
-    padding: 16,
-    gap: 16,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: Colors.borderLight,
+    overflow: 'hidden',
   },
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.borderLight,
+    gap: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
   },
   detailLabel: {
     fontSize: 14,
-    fontWeight: '600',
     color: Colors.textSecondary,
-    flex: 1,
   },
   detailValue: {
+    flexShrink: 1,
     fontSize: 14,
+    fontWeight: '600',
     color: Colors.textPrimary,
-    flex: 1,
     textAlign: 'right',
   },
-  detailAmount: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.secondary,
-  },
 });
-

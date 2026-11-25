@@ -1,555 +1,741 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import React, { useEffect } from 'react';
+import { StatusBar } from 'expo-status-bar';
+import React, { useCallback, useEffect } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { QuickActionButton } from '@/components/quick-action-button';
-import { SummaryCard } from '@/components/summary-card';
+import { Avatar } from '@/components/ui';
+import { CardTone, SummaryCard, toneColors } from '@/components/summary-card';
 import { Colors } from '@/constants/colors';
-import { getAgentDashboard, getAgentLoansDueToday, getAgentOverdueLoans } from '@/services/customers';
+import { getAgentDashboard } from '@/services/customers';
+import { useCashCollection } from '@/store/agentSettingsStore';
 import { useClientsStore } from '@/store/clientsStore';
+import { findLocationName, findProfilePhoto, useProfileStore } from '@/store/profileStore';
 import { useSessionStore } from '@/store/sessionStore';
 import { formatCurrency } from '@/utils/format';
 
+type RecentClient = { id: string; name: string; phoneNumber: string; loanProduct: string };
+
+const ugx = (amount: number) => formatCurrency(amount, 'UGX', 0);
+
+const getGreeting = () => {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+};
+
+const getInitials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('') || '?';
+
+const todayLabel = () => {
+  try {
+    return new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  } catch {
+    return new Date().toDateString();
+  }
+};
+
 export default function DashboardScreen() {
+  const insets = useSafeAreaInsets();
+  const isFocused = useIsFocused();
   const agent = useSessionStore((state) => state.agent);
+  // Load the cashless settings (GetAgentLocation) as soon as the agent lands here
+  useCashCollection('deposit');
   const agentName = agent?.name ?? 'Agent';
   const agentId = agent?.id ?? '';
   const clients = useClientsStore((state) => state.clients);
   const fetchClients = useClientsStore((state) => state.fetchClients);
   const [dashboardData, setDashboardData] = React.useState<any>(null);
   const [isLoading, setIsLoading] = React.useState(true);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const profile = useProfileStore((state) => state.profile);
+  const fetchProfile = useProfileStore((state) => state.fetchProfile);
+
+  const loadDashboard = useCallback(
+    async (mode: 'initial' | 'refresh' = 'initial') => {
+      if (!agentId) return;
+      if (mode === 'refresh') setIsRefreshing(true);
+      else setIsLoading(true);
+      setError(null);
+      try {
+        const [dashboard] = await Promise.all([
+          getAgentDashboard(agentId).catch(() => null),
+          fetchClients(agentId).catch(() => {}),
+          fetchProfile(agentId, { force: mode === 'refresh' }).catch(() => {}),
+        ]);
+        setDashboardData(dashboard);
+      } catch (err: any) {
+        setError(err?.message || 'Failed to load dashboard');
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [agentId, fetchClients, fetchProfile],
+  );
 
   useEffect(() => {
-    if (agentId) {
-      loadDashboard();
-    }
-  }, [agentId]);
+    loadDashboard('initial');
+  }, [loadDashboard]);
 
-  const loadDashboard = async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      // Fetch dashboard data and clients in parallel
-      const [dashboard] = await Promise.all([
-        getAgentDashboard(agentId).catch(() => null),
-        fetchClients(agentId).catch(() => {}),
-      ]);
-      setDashboardData(dashboard);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load dashboard');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const d = dashboardData ?? {};
+  const locationName = findLocationName(d, profile);
+  const agentPhoto = findProfilePhoto(profile);
+  const myClients: number = d.myClients ?? 0;
+  const myLoans: number = d.myLoans ?? 0;
+  const myClosedLoans: number = d.myClosedLoans ?? 0;
+  const openTransactions: number = d.openTransactions ?? 0;
+  const openTransactionsAmount: number = d.openTransactionsAmount ?? 0;
+  const myCollections: number = d.myCollections ?? 0;
+  const myCollectionsAmount: number = d.myCollectionsAmount ?? 0;
+  const openRegistrations: number = d.openRegistrations ?? 0;
+  const openLoanCollections: number = d.openLoanCollections ?? 0;
+  const openCustomerDeposits: number = d.openCustomerDeposits ?? 0;
+  const submittedRegistrations: number = d.submittedRegistrations ?? 0;
+  const approvedRegistrations: number = d.approvedRegistrations ?? 0;
+  const myLoansDueToday: number = d.myLoansDueToday ?? 0;
+  const myOverdueLoans: number = d.myOverdueLoans ?? 0;
 
-  // Map API response fields to display format
-  const myClients = dashboardData?.myClients ?? 0;
-  const myLoans = dashboardData?.myLoans ?? 0;
-  const myClosedLoans = dashboardData?.myClosedLoans ?? 0;
-  const openTransactions = dashboardData?.openTransactions ?? 0;
-  const openTransactionsAmount = dashboardData?.openTransactionsAmount ?? 0;
-  const myCollections = dashboardData?.myCollections ?? 0;
-  const myCollectionsAmount = dashboardData?.myCollectionsAmount ?? 0;
-  const openRegistrations = dashboardData?.openRegistrations ?? 0;
-  const openLoanCollections = dashboardData?.openLoanCollections ?? 0;
-  const openCustomerDeposits = dashboardData?.openCustomerDeposits ?? 0;
-  const submittedRegistrations = dashboardData?.submittedRegistrations ?? 0;
-  const approvedRegistrations = dashboardData?.approvedRegistrations ?? 0;
-  const myLoansDueToday = dashboardData?.myLoansDueToday ?? 0;
-  const myOverdueLoans = dashboardData?.myOverdueLoans ?? 0;
-  
-  // Use recentCustomers from API if available, otherwise use clients from store
-  // Map API customers to client format if needed
-  const apiRecentCustomers = dashboardData?.recentCustomers ?? dashboardData?.recentClients;
-  
-  const recentClients = apiRecentCustomers && Array.isArray(apiRecentCustomers) && apiRecentCustomers.length > 0
-    ? apiRecentCustomers.map((customer: any) => {
-        // Combine firstName and otherNames if available, otherwise fallback to other name fields
-        let name = 'Unknown';
-        if (customer.firstName && customer.otherNames) {
-          name = `${customer.firstName.trim()} ${customer.otherNames.trim()}`.trim();
-        } else if (customer.firstName) {
-          name = customer.firstName.trim();
-        } else if (customer.otherNames) {
-          name = customer.otherNames.trim();
-        } else {
-          name = customer.name || customer.fullName || customer.customerName || 'Unknown';
-        }
-        
-        return {
-          id: customer.id || customer.customerId || customer.customerNo || `client-${Date.now()}`,
-          name: name,
-          phoneNumber: customer.phoneNo || customer.phoneNumber || '',
-          loanProduct: customer.loanProduct || customer.productName || '',
-        };
-      })
-    : clients.slice(0, 5);
+  const apiRecentCustomers = d.recentCustomers ?? d.recentClients;
+  const recentClients: RecentClient[] =
+    Array.isArray(apiRecentCustomers) && apiRecentCustomers.length > 0
+      ? apiRecentCustomers.map((customer: any, index: number) => {
+          const first = customer.firstName?.trim();
+          const other = customer.otherNames?.trim();
+          const name =
+            [first, other].filter(Boolean).join(' ') ||
+            customer.name ||
+            customer.fullName ||
+            customer.customerName ||
+            'Unknown';
+          return {
+            id: String(customer.id || customer.customerId || customer.customerNo || `client-${index}`),
+            name,
+            phoneNumber: customer.phoneNo || customer.phoneNumber || '',
+            loanProduct: customer.loanProduct || customer.productName || '',
+          };
+        })
+      : clients.slice(0, 5);
 
-  const handleAddClient = () => {
-    router.push('/(main)/clients/create');
-  };
+  const go = (path: string) => () => router.push(path as any);
 
-  const handleRecordPayment = () => {
-    router.push('/(main)/(tabs)/payments');
-  };
-
-  const handleViewClients = () => {
-    router.push('/(main)/(tabs)/clients');
-  };
-
-  const handleViewPayments = () => {
-    router.push('/(main)/payments/transactions');
-  };
-
-  const handleClientsPress = () => {
-    router.push('/(main)/(tabs)/clients');
-  };
-
-  const handleLoansPress = () => {
-    router.push('/(main)/(tabs)/loans');
-  };
-
-  const handleTransactionsPress = () => {
-    router.push('/(main)/(tabs)/payments');
-  };
-
-  const handleCollectionsPress = () => {
-    router.push('/(main)/(tabs)/payments');
-  };
-
-  const handleRegistrationsPress = () => {
-    router.push('/(main)/registrations/submitted');
-  };
-
-  const handleDepositsPress = () => {
-    router.push('/(main)/(tabs)/payments');
-  };
-
-  const handleLoanCollectionsPress = () => {
-    router.push('/(main)/(tabs)/loans');
-  };
-
-  const handleSubmittedRegistrationsPress = () => {
-    router.push('/(main)/registrations/submitted');
-  };
-
-  const handleApprovedRegistrationsPress = () => {
-    router.push('/(main)/registrations/approved');
-  };
-
-  const handleLoansDueTodayPress = async () => {
-    router.push('/(main)/loans/due-today');
-  };
-
-  const handleMyOverdueLoansPress = async () => {
-    router.push('/(main)/loans/overdue');
-  };
-
-  if (isLoading) {
+  if (isLoading && !dashboardData) {
     return (
-      <View style={styles.loadingContainer}>
+      <View style={styles.centered}>
         <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={styles.loadingText}>Loading dashboard...</Text>
+        <Text style={styles.centeredText}>Loading your dashboard…</Text>
       </View>
     );
   }
 
   if (error && !dashboardData && clients.length === 0) {
     return (
-      <View style={styles.errorContainer}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Text style={styles.retryText} onPress={loadDashboard}>Tap to retry</Text>
+      <View style={styles.centered}>
+        <View style={[styles.stateIcon, { backgroundColor: Colors.errorLight }]}>
+          <Ionicons name="cloud-offline-outline" size={28} color={Colors.error} />
+        </View>
+        <Text style={styles.stateTitle}>Couldn&apos;t load dashboard</Text>
+        <Text style={styles.centeredText}>{error}</Text>
+        <Pressable style={styles.retryButton} onPress={() => loadDashboard('initial')}>
+          <Text style={styles.retryText}>Try again</Text>
+        </Pressable>
       </View>
     );
   }
 
+  const activityRows: {
+    icon: keyof typeof Ionicons.glyphMap;
+    tone: CardTone;
+    label: string;
+    value: string;
+    onPress: () => void;
+  }[] = [
+    { icon: 'document-outline', tone: 'blue', label: 'Open registrations', value: String(openRegistrations), onPress: go('/(main)/registrations/submitted') },
+    { icon: 'paper-plane-outline', tone: 'amber', label: 'Submitted registrations', value: String(submittedRegistrations), onPress: go('/(main)/registrations/submitted') },
+    { icon: 'checkmark-circle-outline', tone: 'green', label: 'Approved registrations', value: String(approvedRegistrations), onPress: go('/(main)/registrations/approved') },
+    { icon: 'cash-outline', tone: 'navy', label: 'Customer deposits', value: ugx(openCustomerDeposits), onPress: go('/(main)/(tabs)/payments') },
+    { icon: 'repeat-outline', tone: 'navy', label: 'Loan collections', value: String(openLoanCollections), onPress: go('/(main)/(tabs)/loans') },
+  ];
+
   return (
-    <ScrollView 
-      contentContainerStyle={styles.container} 
-      showsVerticalScrollIndicator={false}
-      refreshControl={
-        <RefreshControl refreshing={isLoading} onRefresh={loadDashboard} tintColor={Colors.primary} />
-      }
-    >
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.greeting}>Welcome back, {agentName}</Text>
-          <Text style={styles.subtitle}>Performance overview</Text>
-        </View>
-      </View>
-
-      {/* Primary Metrics - 2x3 Grid */}
-      <View style={styles.primaryMetrics}>
-        <SummaryCard
-          title="My Clients"
-          value={myClients.toString()}
-          helperText="Total registered"
-          onPress={handleClientsPress}
-        />
-        <SummaryCard
-          title="Active Loans"
-          value={myLoans.toString()}
-          helperText={`${myClosedLoans} closed`}
-          onPress={handleLoansPress}
-        />
-        <SummaryCard
-          title="Transactions"
-          value={openTransactions.toString()}
-          helperText="Pending count"
-          onPress={handleTransactionsPress}
-        />
-        <SummaryCard
-          title="Transactions Amount"
-          value={formatCurrency(openTransactionsAmount, 'UGX', 0)}
-          helperText="Pending amount"
-          onPress={handleTransactionsPress}
-        />
-        <SummaryCard
-          title="Collections Due"
-          value={myCollections.toString()}
-          onPress={handleCollectionsPress}
-        />
-        <SummaryCard
-          title="Collections Due Amount"
-          value={formatCurrency(myCollectionsAmount, 'UGX', 0)}
-          onPress={handleCollectionsPress}
-        />
-        <SummaryCard
-          title="Loans Due Today"
-          value={myLoansDueToday.toString()}
-          helperText="Due today"
-          onPress={handleLoansDueTodayPress}
-        />
-        <SummaryCard
-          title="My Overdue Loans"
-          value={myOverdueLoans.toString()}
-          helperText="Past due"
-          onPress={handleMyOverdueLoansPress}
-        />
-      </View>
-
-      {/* Secondary Metrics - Compact List */}
-      <View style={styles.secondarySection}>
-        <Text style={styles.secondaryTitle}>Additional Information</Text>
-        <View style={styles.secondaryMetrics}>
-          <Pressable
-            style={({ pressed }) => [
-              styles.secondaryMetric,
-              pressed && styles.secondaryMetricPressed,
-            ]}
-            onPress={handleRegistrationsPress}
-          >
-            <Text style={styles.secondaryLabel}>Open Registrations</Text>
-            <Text style={styles.secondaryValue}>{openRegistrations}</Text>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [
-              styles.secondaryMetric,
-              pressed && styles.secondaryMetricPressed,
-            ]}
-            onPress={handleDepositsPress}
-          >
-            <Text style={styles.secondaryLabel}>Customer Deposits</Text>
-            <Text style={styles.secondaryValue}>{formatCurrency(openCustomerDeposits, 'UGX', 0)}</Text>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [
-              styles.secondaryMetric,
-              pressed && styles.secondaryMetricPressed,
-            ]}
-            onPress={handleLoanCollectionsPress}
-          >
-            <Text style={styles.secondaryLabel}>Loan Collections</Text>
-            <Text style={styles.secondaryValue}>{openLoanCollections}</Text>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [
-              styles.secondaryMetric,
-              pressed && styles.secondaryMetricPressed,
-            ]}
-            onPress={handleSubmittedRegistrationsPress}
-          >
-            <Text style={styles.secondaryLabel}>Submitted Registrations</Text>
-            <Text style={styles.secondaryValue}>{submittedRegistrations}</Text>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [
-              styles.secondaryMetric,
-              pressed && styles.secondaryMetricPressed,
-            ]}
-            onPress={handleApprovedRegistrationsPress}
-          >
-            <Text style={styles.secondaryLabel}>Approved Registrations</Text>
-            <Text style={styles.secondaryValue}>{approvedRegistrations}</Text>
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [
-              styles.secondaryMetric,
-              pressed && styles.secondaryMetricPressed,
-            ]}
-            onPress={handleMyOverdueLoansPress}
-          >
-            <Text style={styles.secondaryLabel}>Overdue Loans</Text>
-            <Text style={[styles.secondaryValue, myOverdueLoans > 0 && styles.overdueValue]}>
-              {myOverdueLoans}
+    <View style={styles.screen}>
+      {isFocused && <StatusBar style="light" />}
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: 32 }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => loadDashboard('refresh')}
+            tintColor={Colors.textInverse}
+            colors={[Colors.primary]}
+            progressViewOffset={insets.top}
+          />
+        }
+      >
+        {/* Header */}
+        <View style={[styles.hero, { paddingTop: insets.top + 16 }]}>
+          <View style={styles.heroTop}>
+            <Pressable onPress={go('/(main)/(tabs)/settings')} accessibilityLabel="Open profile">
+              <Avatar
+                name={agentName}
+                photo={agentPhoto}
+                size={46}
+                backgroundColor="rgba(255,255,255,0.14)"
+                textColor={Colors.textInverse}
+                style={styles.avatar}
+              />
+            </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.heroGreeting}>{getGreeting()},</Text>
+              <Text style={styles.heroName} numberOfLines={1}>
+                {agentName}
+              </Text>
+            </View>
+            <Pressable
+              hitSlop={8}
+              style={({ pressed }) => [styles.heroIconButton, pressed && { opacity: 0.6 }]}
+              onPress={go('/(main)/(tabs)/settings')}
+              accessibilityLabel="Settings"
+            >
+              <Ionicons name="settings-outline" size={20} color={Colors.textInverse} />
+            </Pressable>
+          </View>
+          <View style={styles.heroMeta}>
+            {locationName ? (
+              <View style={styles.locationChip} accessibilityLabel={`Location: ${locationName}`}>
+                <Ionicons name="location" size={13} color="#7DD3FC" />
+                <Text style={styles.locationText} numberOfLines={1}>
+                  {locationName}
+                </Text>
+              </View>
+            ) : null}
+            <Text style={styles.heroDate} numberOfLines={1}>
+              {todayLabel()}
             </Text>
+          </View>
+
+          <Pressable
+            style={({ pressed }) => [styles.heroCard, pressed && { opacity: 0.9 }]}
+            onPress={go('/(main)/(tabs)/payments')}
+          >
+            <Text style={styles.heroCardLabel}>Collections due</Text>
+            <Text style={styles.heroCardValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+              {ugx(myCollectionsAmount)}
+            </Text>
+            <Text style={styles.heroCardSub}>
+              {myCollections} {myCollections === 1 ? 'collection' : 'collections'} outstanding
+            </Text>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroCardRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.heroMiniLabel}>Pending transactions</Text>
+                <Text style={styles.heroMiniValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                  {ugx(openTransactionsAmount)}
+                </Text>
+              </View>
+              <View style={styles.heroPill}>
+                <Text style={styles.heroPillText}>{openTransactions} open</Text>
+              </View>
+            </View>
           </Pressable>
         </View>
-      </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Quick Actions</Text>
-        <View style={styles.quickActionsGrid}>
-          <QuickActionButton
-            icon="person-add"
-            label="Add Client"
-            onPress={handleAddClient}
-            variant="primary"
-          />
-          <QuickActionButton
-            icon="card"
-            label="Record Payment"
-            onPress={handleRecordPayment}
-            variant="secondary"
-          />
-          <QuickActionButton
-            icon="people"
-            label="View Clients"
-            onPress={handleViewClients}
-            variant="outline"
-          />
-          <QuickActionButton
-            icon="receipt"
-            label="View Payments"
-            onPress={handleViewPayments}
-            variant="outline"
-          />
-        </View>
-      </View>
+        <View style={styles.body}>
+          {/* Attention */}
+          <View style={styles.row}>
+            <AlertCard
+              icon="time-outline"
+              label="Due today"
+              count={myLoansDueToday}
+              tone={myLoansDueToday > 0 ? 'amber' : 'neutral'}
+              onPress={go('/(main)/loans/due-today')}
+            />
+            <AlertCard
+              icon="alert-circle-outline"
+              label="Overdue"
+              count={myOverdueLoans}
+              tone={myOverdueLoans > 0 ? 'red' : 'neutral'}
+              onPress={go('/(main)/loans/overdue')}
+            />
+          </View>
 
-      <View style={styles.section}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Recent Clients</Text>
-          {recentClients.length > 0 && (
-            <Text style={styles.seeAll} onPress={handleViewClients}>
-              See all
-            </Text>
+          {/* Quick actions */}
+          <View style={styles.card}>
+            <View style={styles.quickRow}>
+              <QuickActionButton icon="person-add-outline" label="Add client" variant="primary" onPress={go('/(main)/clients/create')} />
+              <QuickActionButton icon="card-outline" label="Record payment" onPress={go('/(main)/(tabs)/payments')} />
+              <QuickActionButton icon="people-outline" label="Clients" onPress={go('/(main)/(tabs)/clients')} />
+              <QuickActionButton icon="receipt-outline" label="Transactions" onPress={go('/(main)/payments/transactions')} />
+            </View>
+          </View>
+
+          {/* Portfolio */}
+          <SectionHeader title="Portfolio" />
+          <View style={styles.grid}>
+            <View style={styles.row}>
+              <SummaryCard icon="people-outline" tone="navy" title="Clients" value={String(myClients)} helperText="Total registered" onPress={go('/(main)/(tabs)/clients')} />
+              <SummaryCard icon="briefcase-outline" tone="blue" title="Active loans" value={String(myLoans)} helperText={`${myClosedLoans} closed`} onPress={go('/(main)/(tabs)/loans')} />
+            </View>
+            <View style={styles.row}>
+              <SummaryCard icon="swap-horizontal-outline" tone="amber" title="Open transactions" value={String(openTransactions)} helperText="Awaiting processing" onPress={go('/(main)/(tabs)/payments')} />
+              <SummaryCard icon="wallet-outline" tone="green" title="Collections due" value={String(myCollections)} helperText="To be collected" onPress={go('/(main)/(tabs)/payments')} />
+            </View>
+          </View>
+
+          {/* Activity */}
+          <SectionHeader title="Activity" />
+          <View style={[styles.card, styles.listCard]}>
+            {activityRows.map((item, index) => {
+              const tone = toneColors[item.tone];
+              return (
+                <Pressable
+                  key={item.label}
+                  onPress={item.onPress}
+                  style={({ pressed }) => [
+                    styles.listRow,
+                    index < activityRows.length - 1 && styles.listRowBorder,
+                    pressed && styles.listRowPressed,
+                  ]}
+                >
+                  <View style={[styles.listIcon, { backgroundColor: tone.bg }]}>
+                    <Ionicons name={item.icon} size={17} color={tone.fg} />
+                  </View>
+                  <Text style={styles.listLabel} numberOfLines={1}>
+                    {item.label}
+                  </Text>
+                  <Text style={styles.listValue}>{item.value}</Text>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.borderDark} />
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Recent clients */}
+          <SectionHeader
+            title="Recent clients"
+            action={recentClients.length > 0 ? { label: 'See all', onPress: go('/(main)/(tabs)/clients') } : undefined}
+          />
+          {recentClients.length === 0 ? (
+            <View style={[styles.card, styles.emptyState]}>
+              <View style={[styles.stateIcon, { backgroundColor: '#E6EBF4' }]}>
+                <Ionicons name="person-add-outline" size={24} color={Colors.primary} />
+              </View>
+              <Text style={styles.stateTitle}>No clients yet</Text>
+              <Text style={styles.centeredText}>Tap “Add client” above to onboard your first client.</Text>
+            </View>
+          ) : (
+            <View style={[styles.card, styles.listCard]}>
+              {recentClients.map((client, index) => (
+                <Pressable
+                  key={client.id}
+                  onPress={() => router.push(`/(main)/clients/${client.id}` as any)}
+                  style={({ pressed }) => [
+                    styles.listRow,
+                    index < recentClients.length - 1 && styles.listRowBorder,
+                    pressed && styles.listRowPressed,
+                  ]}
+                >
+                  <View style={styles.clientAvatar}>
+                    <Text style={styles.clientAvatarText}>{getInitials(client.name)}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.clientName} numberOfLines={1}>
+                      {client.name}
+                    </Text>
+                    {!!client.phoneNumber && <Text style={styles.clientMeta}>{client.phoneNumber}</Text>}
+                  </View>
+                  {!!client.loanProduct && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText} numberOfLines={1}>
+                        {client.loanProduct}
+                      </Text>
+                    </View>
+                  )}
+                  <Ionicons name="chevron-forward" size={16} color={Colors.borderDark} />
+                </Pressable>
+              ))}
+            </View>
           )}
         </View>
-        {recentClients.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyStateText}>No clients onboarded yet</Text>
-            <Text style={styles.emptyStateSubtext}>Start by adding your first client using the quick action above</Text>
-          </View>
-        ) : (
-          <View style={styles.clientsList}>
-            {recentClients.map((client: { id: string; name: string; phoneNumber: string; loanProduct: string }) => (
-              <Pressable
-                key={client.id}
-                style={({ pressed }) => [
-                  styles.clientCard,
-                  pressed && styles.clientCardPressed,
-                ]}
-                onPress={() => router.push(`/(main)/clients/${client.id}`)}
-              >
-                <View style={styles.clientInfo}>
-                  <Text style={styles.clientName}>{client.name}</Text>
-                  <Text style={styles.clientMeta}>{client.phoneNumber}</Text>
-                </View>
-                {client.loanProduct && (
-                  <View style={styles.loanBadge}>
-                    <Text style={styles.loanProduct}>{client.loanProduct}</Text>
-                  </View>
-                )}
-              </Pressable>
-            ))}
-          </View>
-        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+function SectionHeader({ title, action }: { title: string; action?: { label: string; onPress: () => void } }) {
+  return (
+    <View style={styles.sectionHeader}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {action && (
+        <Pressable hitSlop={8} onPress={action.onPress}>
+          <Text style={styles.sectionAction}>{action.label}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function AlertCard({
+  icon,
+  label,
+  count,
+  tone,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  count: number;
+  tone: CardTone;
+  onPress: () => void;
+}) {
+  const colors = toneColors[tone];
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.alertCard,
+        { backgroundColor: tone === 'neutral' ? Colors.surface : colors.bg },
+        tone === 'neutral' && { borderColor: Colors.borderLight, borderWidth: 1 },
+        pressed && { opacity: 0.8 },
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={`${count} loans ${label.toLowerCase()}`}
+    >
+      <View style={styles.alertTop}>
+        <Ionicons name={icon} size={18} color={colors.fg} />
+        <Ionicons name="arrow-forward" size={14} color={colors.fg} />
       </View>
-    </ScrollView>
+      <Text style={[styles.alertCount, { color: tone === 'neutral' ? Colors.textPrimary : colors.fg }]}>{count}</Text>
+      <Text style={[styles.alertLabel, { color: colors.fg }]}>Loans {label.toLowerCase()}</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 20,
-    paddingBottom: 32,
-    gap: 28,
-    backgroundColor: Colors.background,
-  },
-  loadingContainer: {
+  screen: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
     backgroundColor: Colors.background,
-    gap: 12,
   },
-  loadingText: {
-    fontSize: 16,
-    color: Colors.textSecondary,
-  },
-  errorContainer: {
+  centered: {
     flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    justifyContent: 'center',
+    padding: 32,
+    gap: 10,
     backgroundColor: Colors.background,
-    gap: 12,
   },
-  errorText: {
-    fontSize: 16,
-    color: Colors.error,
-    textAlign: 'center',
-  },
-  retryText: {
+  centeredText: {
     fontSize: 14,
-    color: Colors.secondary,
-    fontWeight: '600',
-    marginTop: 8,
-  },
-  header: {
-    marginTop: 24,
-  },
-  greeting: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: Colors.primary,
-    letterSpacing: -0.5,
-  },
-  subtitle: {
-    fontSize: 15,
     color: Colors.textSecondary,
-    marginTop: 6,
+    textAlign: 'center',
+    lineHeight: 20,
   },
-  primaryMetrics: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 14,
-  },
-  secondarySection: {
-    gap: 12,
-  },
-  secondaryTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: Colors.textSecondary,
+  stateIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 4,
   },
-  secondaryMetrics: {
-    gap: 10,
-    padding: 16,
+  stateTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  retryButton: {
+    marginTop: 8,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
+    backgroundColor: Colors.primary,
   },
-  secondaryMetric: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 8,
-  },
-  secondaryMetricPressed: {
-    opacity: 0.7,
-  },
-  secondaryLabel: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    flex: 1,
-  },
-  secondaryValue: {
-    fontSize: 15,
+  retryText: {
+    color: Colors.textInverse,
     fontWeight: '600',
-    color: Colors.primary,
+    fontSize: 15,
   },
-  section: {
-    gap: 16,
+
+  // Hero
+  hero: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
   },
-  sectionHeader: {
+  heroTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
   },
-  sectionTitle: {
+  avatar: {
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.3)',
+  },
+  heroGreeting: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 13,
+  },
+  heroName: {
+    color: Colors.textInverse,
     fontSize: 20,
     fontWeight: '700',
-    color: Colors.primary,
     letterSpacing: -0.3,
   },
-  seeAll: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.secondary,
-  },
-  quickActionsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  emptyState: {
-    padding: 32,
+  heroIconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
   },
-  emptyStateText: {
-    fontSize: 16,
+  heroMeta: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  locationChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    maxWidth: '65%',
+    paddingVertical: 5,
+    paddingLeft: 8,
+    paddingRight: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  locationText: {
+    flexShrink: 1,
+    color: Colors.textInverse,
+    fontSize: 13,
     fontWeight: '600',
-    color: Colors.textSecondary,
   },
-  emptyStateSubtext: {
-    fontSize: 14,
-    color: Colors.textTertiary,
-    textAlign: 'center',
+  heroDate: {
+    flexShrink: 1,
+    color: 'rgba(255,255,255,0.6)',
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
   },
-  clientsList: {
+  heroCard: {
+    marginTop: 12,
+    padding: 18,
+    borderRadius: 20,
+    backgroundColor: Colors.primaryLight,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  heroCardLabel: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  heroCardValue: {
+    marginTop: 4,
+    color: Colors.textInverse,
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.8,
+  },
+  heroCardSub: {
+    marginTop: 2,
+    color: 'rgba(255,255,255,0.6)',
+    fontSize: 13,
+  },
+  heroDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    marginVertical: 14,
+  },
+  heroCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 12,
   },
-  clientCard: {
+  heroMiniLabel: {
+    color: 'rgba(255,255,255,0.6)',
+    fontSize: 12,
+  },
+  heroMiniValue: {
+    marginTop: 2,
+    color: Colors.textInverse,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  heroPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(14,165,233,0.2)',
+  },
+  heroPillText: {
+    color: '#7DD3FC',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
+  // Body
+  body: {
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    gap: 14,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  grid: {
+    gap: 12,
+  },
+  card: {
+    backgroundColor: Colors.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: Colors.borderLight,
+    shadowColor: Colors.primary,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  quickRow: {
+    flexDirection: 'row',
+    paddingVertical: 16,
+    paddingHorizontal: 8,
+  },
+
+  alertCard: {
+    flex: 1,
+    padding: 16,
+    borderRadius: 16,
+  },
+  alertTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
-    backgroundColor: Colors.surface,
-    shadowColor: Colors.shadow,
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
   },
-  clientCardPressed: {
-    opacity: 0.7,
-    backgroundColor: Colors.borderLight,
+  alertCount: {
+    marginTop: 12,
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: -0.6,
   },
-  clientInfo: {
-    flex: 1,
-    gap: 4,
-  },
-  clientName: {
-    fontSize: 16,
+  alertLabel: {
+    fontSize: 13,
     fontWeight: '600',
-    color: Colors.primary,
   },
-  clientMeta: {
+
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    letterSpacing: -0.2,
+  },
+  sectionAction: {
     fontSize: 14,
-    color: Colors.textSecondary,
-  },
-  loanBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: Colors.infoLight,
-  },
-  loanProduct: {
-    fontSize: 12,
     fontWeight: '600',
     color: Colors.secondary,
   },
-  overdueValue: {
-    color: Colors.error,
+
+  listCard: {
+    overflow: 'hidden',
+  },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  listRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  listRowPressed: {
+    backgroundColor: '#F4F7FB',
+  },
+  listIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listLabel: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.textPrimary,
+    fontWeight: '500',
+  },
+  listValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+
+  clientAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#E6EBF4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clientAvatarText: {
+    color: Colors.primary,
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  clientName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  clientMeta: {
+    marginTop: 2,
+    fontSize: 13,
+    color: Colors.textTertiary,
+  },
+  badge: {
+    maxWidth: 110,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: Colors.infoLight,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.secondary,
+  },
+  emptyState: {
+    alignItems: 'center',
+    padding: 28,
+    gap: 6,
   },
 });
-

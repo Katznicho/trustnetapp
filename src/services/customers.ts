@@ -240,8 +240,11 @@ export async function createCustomer(
     customerObj.city = (customerData.city || '').trim();
     customerObj.dateofBirth = (customerData.dateofBirth || '').trim();
     customerObj.gender = (customerData.gender || 'male').trim();
-    customerObj.identificationType = (customerData.identificationType || 'National ID').trim();
     customerObj.identificationNumber = (customerData.identificationNumber || customerData.nationalId || '').trim();
+    // ID is optional: only send a type when a number was provided
+    customerObj.identificationType = customerObj.identificationNumber
+      ? (customerData.identificationType || 'National ID').trim()
+      : '';
 
     // Optional fields - only add if they have values
     if (customerData.alternativePhoneNo && customerData.alternativePhoneNo.trim()) {
@@ -341,8 +344,8 @@ export async function createCustomer(
     }
 
     // Validate required fields
-    if (!customerObj.fullName || !customerObj.phoneNo || !customerObj.identificationNumber) {
-      throw new Error('Full name, phone number, and identification number are required');
+    if (!customerObj.fullName || !customerObj.phoneNo) {
+      throw new Error('Full name and phone number are required');
     }
 
     // Remove any undefined or null values to ensure clean JSON
@@ -526,21 +529,10 @@ export async function getLoanCustomers(): Promise<Customer[]> {
 export async function getCurrentSavingsCustomers(): Promise<SavingsCustomer[]> {
   try {
     // Console log the request
-    console.log('=== GetCurrentSavingsCustomers - Request ===');
-    console.log('Endpoint: /GetCurrentSavingsCustomers');
-    console.log('No parameters required');
     
     const response = await api.post('/GetCurrentSavingsCustomers');
 
     // Console log the raw backend response
-    console.log('=== GetCurrentSavingsCustomers - Backend Response ===');
-    console.log('Full response:', JSON.stringify(response.data, null, 2));
-    console.log('Response status:', response.status);
-    console.log('Response data:', response.data);
-    console.log('Response data.response:', response.data.response);
-    console.log('Response data.message:', response.data.message);
-    console.log('Response data.data:', response.data.data);
-    console.log('Response data.data type:', typeof response.data.data);
 
     if (response.data.response === 'error') {
       throw new Error(response.data.message || 'Failed to fetch savings customers');
@@ -550,10 +542,6 @@ export async function getCurrentSavingsCustomers(): Promise<SavingsCustomer[]> {
       ? JSON.parse(response.data.data) 
       : response.data.data;
 
-    console.log('=== GetCurrentSavingsCustomers - Parsed Data ===');
-    console.log('Parsed data:', JSON.stringify(data, null, 2));
-    console.log('Parsed data type:', typeof data);
-    console.log('Is array:', Array.isArray(data));
 
     // Handle array or object response
     let customers: SavingsCustomer[] = [];
@@ -572,21 +560,11 @@ export async function getCurrentSavingsCustomers(): Promise<SavingsCustomer[]> {
       }
     }
 
-    console.log('=== GetCurrentSavingsCustomers - Final Customers ===');
-    console.log('Customers count:', customers.length);
-    console.log('Customers:', JSON.stringify(customers, null, 2));
     if (customers.length > 0) {
-      console.log('First customer:', JSON.stringify(customers[0], null, 2));
-      console.log('First customer customerNo (walletNo):', customers[0].customerNo);
-      console.log('First customer customerName:', customers[0].customerName);
     }
 
     return customers;
   } catch (error: any) {
-    console.log('=== GetCurrentSavingsCustomers - Error ===');
-    console.log('Error:', error);
-    console.log('Error response data:', error.response?.data);
-    console.log('Error message:', error.message);
     const message = error.response?.data?.message || error.message || 'Failed to fetch savings customers';
     throw new Error(message);
   }
@@ -817,13 +795,6 @@ export async function createCustomerDeposit(
     });
 
     // Console log the raw backend response
-    console.log('=== createCustomerDeposit - Backend Response ===');
-    console.log('Full response:', JSON.stringify(response.data, null, 2));
-    console.log('Response status:', response.status);
-    console.log('Response data:', response.data);
-    console.log('Response data.response:', response.data.response);
-    console.log('Response data.message:', response.data.message);
-    console.log('Response data.data:', response.data.data);
 
     if (response.data.response === 'error') {
       throw new Error(response.data.message || 'Failed to create deposit');
@@ -831,10 +802,6 @@ export async function createCustomerDeposit(
 
     return response.data.data === true || response.data.data === 1 || response.data.data === '1';
   } catch (error: any) {
-    console.log('=== createCustomerDeposit - Error Response ===');
-    console.log('Error:', error);
-    console.log('Error response data:', error.response?.data);
-    console.log('Error message:', error.message);
     const message = error.response?.data?.message || error.message || 'Failed to create deposit';
     throw new Error(message);
   }
@@ -1442,51 +1409,6 @@ export async function getAllLoans(): Promise<Loan[]> {
 }
 
 /**
- * Customer Registration Interfaces
- */
-export interface CustomerRegistrationResponse {
-  registrationNo?: string;
-  [key: string]: any;
-}
-
-export interface CustomerRegistrationData {
-  fullName: string;
-  phoneNo: string;
-  email: string;
-  agentId: string;
-}
-
-/**
- * Create customer registration
- * This initiates the registration process and sends OTPs
- */
-export async function createCustomerRegistration(
-  data: CustomerRegistrationData
-): Promise<CustomerRegistrationResponse> {
-  try {
-    const response = await api.post('/CreateCustomerRegistration', {
-      fullName: data.fullName,
-      phoneNo: data.phoneNo,
-      email: data.email,
-      agentId: data.agentId,
-    });
-
-    if (response.data.response === 'error') {
-      throw new Error(response.data.message || 'Failed to create customer registration');
-    }
-
-    const result = typeof response.data.data === 'string' 
-      ? JSON.parse(response.data.data) 
-      : response.data.data;
-
-    return result;
-  } catch (error: any) {
-    const message = error.response?.data?.message || error.message || 'Failed to create customer registration';
-    throw new Error(message);
-  }
-}
-
-/**
  * Verify SMS OTP for customer registration
  */
 export async function verifyCustomerRegistrationSMSOTP(
@@ -1565,37 +1487,6 @@ export async function submitCustomerRegistration(
     return data;
   } catch (error: any) {
     const message = error.response?.data?.message || error.message || 'Failed to submit customer registration';
-    throw new Error(message);
-  }
-}
-
-/**
- * Finish customer registration with full customer data
- * This is used to submit all customer details including ID images
- */
-export async function finishCustomerRegistration(
-  registrationNo: string,
-  customerJson: string,
-  agentId: string
-): Promise<any> {
-  try {
-    const response = await api.post('/FinishCutomerRegistration', {
-      registrationNo,
-      customerJson,
-      agentId,
-    });
-
-    if (response.data.response === 'error') {
-      throw new Error(response.data.message || 'Failed to finish customer registration');
-    }
-
-    const data = typeof response.data.data === 'string' 
-      ? JSON.parse(response.data.data) 
-      : response.data.data;
-
-    return data;
-  } catch (error: any) {
-    const message = error.response?.data?.message || error.message || 'Failed to finish customer registration';
     throw new Error(message);
   }
 }
@@ -1709,3 +1600,433 @@ export async function getAgentAppVersion(): Promise<AppVersionResponse> {
   }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Customer onboarding checks & registration fee STK push              */
+/* ------------------------------------------------------------------ */
+
+export interface OnboardingCheckResult {
+  /** Whether the check passed (phone/NIN valid) or, for account check, whether an account exists */
+  ok: boolean;
+  message?: string;
+  /** Name returned by the telco / NIRA, if any */
+  name?: string;
+  raw: any;
+}
+
+function parseServiceData(data: any): any {
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data);
+    } catch {
+      return data;
+    }
+  }
+  return data;
+}
+
+/**
+ * Interpret the many shapes BC may return as a boolean:
+ * true / "true" / "Yes" / 1 / { status|valid|exists|success: ... }
+ */
+function readFlag(data: any, keys: string[], fallback: boolean): boolean {
+  const toBool = (v: any): boolean | undefined => {
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'number') return v !== 0;
+    if (typeof v === 'string') {
+      const s = v.trim().toLowerCase();
+      if (['true', 'yes', '1', 'valid', 'success', 'exists'].includes(s)) return true;
+      if (['false', 'no', '0', 'invalid', 'failed', 'not found'].includes(s)) return false;
+    }
+    return undefined;
+  };
+
+  const direct = toBool(data);
+  if (direct !== undefined) return direct;
+
+  if (data && typeof data === 'object') {
+    for (const key of keys) {
+      for (const k of [key, key.charAt(0).toUpperCase() + key.slice(1)]) {
+        if (k in data) {
+          const b = toBool(data[k]);
+          if (b !== undefined) return b;
+        }
+      }
+    }
+  }
+  return fallback;
+}
+
+function readName(data: any): string | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const name =
+    data.name ?? data.Name ?? data.fullName ?? data.FullName ?? data.customerName ??
+    data.registeredName ?? data.accountName ??
+    [data.firstName ?? data.surname, data.otherNames ?? data.givenName].filter(Boolean).join(' ');
+  return typeof name === 'string' && name.trim() ? name.trim() : undefined;
+}
+
+function readMessage(data: any): string | undefined {
+  if (typeof data === 'string') {
+    const s = data.trim();
+    // A bare "true"/"false" is a flag, not a message
+    return s && !['true', 'false', 'yes', 'no', '1', '0'].includes(s.toLowerCase()) ? s : undefined;
+  }
+  if (data && typeof data === 'object') {
+    const m = data.message ?? data.Message ?? data.description ?? data.statusDescription;
+    return typeof m === 'string' && m.trim() ? m.trim() : undefined;
+  }
+  return undefined;
+}
+
+async function postOnboarding(endpoint: string, body: Record<string, any>, fallbackError: string) {
+  try {
+    const response = await api.post(endpoint, body, { timeout: 60_000 });
+    if (response.data.response === 'error') {
+      throw new Error(response.data.message || fallbackError);
+    }
+    return parseServiceData(response.data.data);
+  } catch (error: any) {
+    throw new Error(error.response?.data?.message || error.message || fallbackError);
+  }
+}
+
+/**
+ * Check whether a customer account already exists for this phone number.
+ * `ok === true` means an account EXISTS.
+ */
+export async function checkCustomerAccountExists(phoneNo: string): Promise<OnboardingCheckResult> {
+  // BC returns a boolean: true = an account exists, false = no account
+  const data = await postOnboarding(
+    '/CheckCustomerAccountExists',
+    { phoneNo },
+    'Failed to check customer account'
+  );
+  return {
+    ok: readFlag(data, ['exists', 'accountExists', 'status', 'found'], false),
+    message: readMessage(data),
+    name: readName(data),
+    raw: data,
+  };
+}
+
+/**
+ * Check whether this phone number is already in use in BC.
+ * `ok === true` means the phone number EXISTS.
+ */
+export async function checkPhoneNoExists(phoneNo: string): Promise<OnboardingCheckResult> {
+  const data = await postOnboarding('/CheckPhoneNoExists', { phoneNo }, 'Failed to check phone number');
+  return {
+    ok: readFlag(data, ['exists', 'status', 'found'], false),
+    message: readMessage(data),
+    raw: data,
+  };
+}
+
+/** Telco KYC details returned by ValidatePhoneNo */
+export interface PhoneKyc {
+  phoneNumber: string;
+  firstName: string;
+  middleName: string;
+  surname: string;
+  /** First, middle and surname joined */
+  fullName: string;
+  /** e.g. "SUCCESSFUL" */
+  status: string;
+  /** e.g. "FOUND" */
+  phoneStatus: string;
+}
+
+export interface PhoneValidationResult {
+  ok: boolean;
+  message?: string;
+  kyc?: PhoneKyc;
+  raw: any;
+}
+
+/**
+ * Validate a phone number (telco KYC). No OTP is sent.
+ * BC returns e.g.
+ * { status: "SUCCESSFUL", phonenumber, surname, firstname, middlename, phone_status: "FOUND" }
+ */
+export async function validatePhoneNo(phoneNo: string): Promise<PhoneValidationResult> {
+  const data = await postOnboarding('/ValidatePhoneNo', { phoneNo }, 'Failed to validate phone number');
+  const pick = (...keys: string[]) => {
+    for (const k of keys) {
+      const v = data?.[k];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  };
+
+  if (!data || typeof data !== 'object') {
+    return { ok: false, message: readMessage(data) || 'No details were found for this phone number.', raw: data };
+  }
+
+  const kyc: PhoneKyc = {
+    phoneNumber: pick('phonenumber', 'phoneNumber', 'phoneNo') || phoneNo,
+    firstName: pick('firstname', 'firstName', 'first_name'),
+    middleName: pick('middlename', 'middleName', 'middle_name'),
+    surname: pick('surname', 'lastname', 'lastName', 'last_name'),
+    fullName: '',
+    status: pick('status', 'Status'),
+    phoneStatus: pick('phone_status', 'phoneStatus'),
+  };
+  kyc.fullName = [kyc.firstName, kyc.middleName, kyc.surname].filter(Boolean).join(' ');
+
+  const statusOk = !kyc.status || /success/i.test(kyc.status);
+  const phoneFound = !kyc.phoneStatus || /^found$/i.test(kyc.phoneStatus);
+  const ok = statusOk && phoneFound && !!kyc.fullName;
+
+  return {
+    ok,
+    message: ok
+      ? undefined
+      : readMessage(data) ||
+        (!phoneFound
+          ? `Phone number not found (${kyc.phoneStatus}).`
+          : 'No registered name was found for this phone number.'),
+    kyc,
+    raw: data,
+  };
+}
+
+/**
+ * Validate a National Identification Number (NIRA).
+ */
+export async function validateNIN(nin: string): Promise<OnboardingCheckResult> {
+  const data = await postOnboarding('/ValidateNIN', { nin }, 'Failed to validate NIN');
+  return {
+    ok: readFlag(data, ['valid', 'isValid', 'status', 'success'], true),
+    message: readMessage(data),
+    name: readName(data),
+    raw: data,
+  };
+}
+
+export interface StkPushResult {
+  message: string;
+  /** Present when BC returns a transaction ID that can be polled with checkMobileMoneyTransactionStatus */
+  transactionUID?: string;
+}
+
+/** Pull a transaction ID out of whatever the STK push returned */
+function readTransactionUID(data: any): string | undefined {
+  if (data && typeof data === 'object') {
+    const id =
+      data.transactionUID ?? data.TransactionUID ?? data.transactionUid ?? data.transactionId ??
+      data.TransactionId ?? data.uid ?? data.UID ?? data.reference ?? data.Reference;
+    return id != null && String(id).trim() ? String(id).trim() : undefined;
+  }
+  // A bare token (GUID / reference) with no spaces is treated as the transaction ID
+  if (typeof data === 'string' && /^[A-Za-z0-9{}_-]{8,64}$/.test(data.trim())) {
+    return data.trim();
+  }
+  return undefined;
+}
+
+/**
+ * Send Airtel Money or MTN MoMo STK push to collect the customer registration fee.
+ * BC determines the fee amount from the registration.
+ */
+export async function sendRegistrationFeeStkPush(
+  provider: StkProvider,
+  registrationNo: string,
+  phoneNo: string
+): Promise<StkPushResult> {
+  const endpoint =
+    provider === 'airtel'
+      ? '/CustomerRegistrationAirtelMoneySTKPush'
+      : '/CustomerRegistrationMTNMoMoSTKPush';
+  const providerLabel = provider === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+
+  try {
+    // TEMP (testing): log the STK push request/response. Remove when done.
+    console.log(`[RegistrationFeeSTK] ${endpoint} REQUEST:`, JSON.stringify({ registrationNo, phoneNo }));
+    const response = await api.post(endpoint, { registrationNo, phoneNo }, { timeout: 90_000 });
+    console.log(`[RegistrationFeeSTK] ${endpoint} RESPONSE:`, JSON.stringify(response.data));
+    if (response.data.response === 'error') {
+      throw new Error(response.data.message || `Failed to send ${providerLabel} STK push`);
+    }
+    const data = parseServiceData(response.data.data);
+    const transactionUID = readTransactionUID(data);
+    console.log('[RegistrationFeeSTK] transactionUID extracted:', transactionUID ?? '(none, status polling will NOT run)');
+    const fallback = `${providerLabel} STK push sent. Ask the customer to approve the registration fee payment on their phone.`;
+    return {
+      // If BC only returned an ID, show a friendly message instead of the raw ID
+      message: transactionUID && data === transactionUID ? fallback : getStkResultMessage(data, fallback),
+      transactionUID,
+    };
+  } catch (error: any) {
+    throw new Error(
+      error.response?.data?.message || error.message || `Failed to send ${providerLabel} STK push`
+    );
+  }
+}
+
+/**
+ * Send Airtel Money or MTN MoMo prompt for a current/savings account deposit.
+ */
+export async function sendSavingsDepositStkPush(
+  provider: StkProvider,
+  customerAccountNo: string,
+  phoneNo: string,
+  depositAmount: number
+): Promise<StkPushResult> {
+  const endpoint =
+    provider === 'airtel' ? '/CurrentSavingAccountAirtelDeposit' : '/CurrentSavingAccountMTNDeposit';
+  const providerLabel = provider === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+
+  try {
+    const response = await api.post(
+      endpoint,
+      { customerAccountNo, phoneNo, depositAmount },
+      { timeout: 90_000 }
+    );
+    if (response.data.response === 'error') {
+      throw new Error(response.data.message || `Failed to send ${providerLabel} deposit prompt`);
+    }
+    const data = parseServiceData(response.data.data);
+    const transactionUID = readTransactionUID(data);
+    const fallback = `${providerLabel} prompt sent. Ask the customer to enter their PIN to complete the deposit.`;
+    return {
+      message: transactionUID && data === transactionUID ? fallback : getStkResultMessage(data, fallback),
+      transactionUID,
+    };
+  } catch (error: any) {
+    throw new Error(
+      error.response?.data?.message || error.message || `Failed to send ${providerLabel} deposit prompt`
+    );
+  }
+}
+
+/**
+ * List of registration fee payments recorded in BC for a registration.
+ * Display only: payment confirmation uses CheckMobileMoneyTransactionStatus.
+ */
+export async function getCustomerRegistrationPayments(registrationNo: string): Promise<any[]> {
+  const data = await postOnboarding(
+    '/GetCustomerRegistrationPayments',
+    { registrationNo },
+    'Failed to get registration payments'
+  );
+  // TEMP (testing): log the raw response so the fields can be confirmed. Remove when done.
+  console.log('[GetCustomerRegistrationPayments]', registrationNo, '->', JSON.stringify(data));
+
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === 'object') {
+    const list = Object.values(data).find(Array.isArray);
+    return Array.isArray(list) ? list : [data];
+  }
+  return [];
+}
+
+export type MobileMoneyStatus = 'success' | 'failed' | 'pending';
+
+export interface MobileMoneyStatusResult {
+  status: MobileMoneyStatus;
+  message?: string;
+  raw: any;
+}
+
+/**
+ * Check the status of a mobile money (STK push) transaction.
+ */
+export async function checkMobileMoneyTransactionStatus(
+  transactionUID: string
+): Promise<MobileMoneyStatusResult> {
+  // TEMP (testing): log exactly what is sent and the full response. Remove when done.
+  const body = { transactionUID };
+  console.log('[CheckMobileMoneyTransactionStatus] SENT:', JSON.stringify(body));
+  let data: any;
+  try {
+    const response = await api.post('/CheckMobileMoneyTransactionStatus', body, { timeout: 60_000 });
+    console.log('[CheckMobileMoneyTransactionStatus] RECEIVED (HTTP ' + response.status + '):', JSON.stringify(response.data));
+    if (response.data.response === 'error') {
+      throw new Error(response.data.message || 'Failed to check transaction status');
+    }
+    data = parseServiceData(response.data.data);
+  } catch (error: any) {
+    console.log(
+      '[CheckMobileMoneyTransactionStatus] ERROR:',
+      error.message,
+      error.response ? JSON.stringify(error.response.data) : ''
+    );
+    throw new Error(error.response?.data?.message || error.message || 'Failed to check transaction status');
+  }
+
+  const statusText = (
+    typeof data === 'string'
+      ? data
+      : String(data?.status ?? data?.Status ?? data?.transactionStatus ?? data?.TransactionStatus ?? '')
+  ).toLowerCase();
+
+  let status: MobileMoneyStatus = 'pending';
+  if (/unsuccess|not paid|fail|cancel|reject|declin|expire|insufficient|error/.test(statusText)) {
+    status = 'failed';
+  } else if (/success|complete|paid|approved/.test(statusText)) {
+    status = 'success';
+  } else if (data && typeof data === 'object') {
+    // BC returns { success: true, transactionId: "…" } once the payment has completed
+    const successFlag = data.success ?? data.Success;
+    if (successFlag === true || String(successFlag).toLowerCase() === 'true') {
+      status = 'success';
+    } else if (successFlag === false || String(successFlag).toLowerCase() === 'false') {
+      // success:false only counts as failed when BC says why; otherwise keep waiting
+      const reason = String(data.message ?? data.Message ?? data.error ?? '').toLowerCase();
+      if (/unsuccess|not paid|fail|cancel|reject|declin|expire|insufficient|error/.test(reason)) {
+        status = 'failed';
+      }
+    }
+  }
+
+  console.log('[CheckMobileMoneyTransactionStatus] INTERPRETED:', status);
+  return { status, message: readMessage(data), raw: data };
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent location / cash collection setting                            */
+/* ------------------------------------------------------------------ */
+
+export interface AgentLocation {
+  locationCode?: string;
+  locationName?: string;
+  /** true = cash deposits are NOT allowed (mobile money only) */
+  cashlessDeposit: boolean;
+  /** true = cash loan collections are NOT allowed */
+  cashlessLoanCollection: boolean;
+  /** true = cash registration fees are NOT allowed */
+  cashlessRegistration: boolean;
+  raw: any;
+}
+
+/** Accepts true/false, "true"/"false", "Yes"/"No", 1/0 */
+function toBoolean(v: any): boolean | undefined {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    if (['true', 'yes', '1'].includes(s)) return true;
+    if (['false', 'no', '0'].includes(s)) return false;
+  }
+  return undefined;
+}
+
+/**
+ * Agent location and cashless settings, e.g.
+ * { locationCode, locationName, cashlessAgentDeposit, cashlessAgentRegistration, cashlessAgentLoanCollection }
+ */
+export async function getAgentLocation(agentId: string): Promise<AgentLocation> {
+  const data = await postOnboarding('/GetAgentLocation', { agentId }, 'Failed to get agent location');
+  const record = Array.isArray(data) ? data[0] : data;
+  const flag = (key: string) => toBoolean(record?.[key]) ?? false; // missing = cash allowed
+
+  return {
+    locationCode: record?.locationCode,
+    locationName: record?.locationName,
+    cashlessDeposit: flag('cashlessAgentDeposit'),
+    cashlessLoanCollection: flag('cashlessAgentLoanCollection'),
+    cashlessRegistration: flag('cashlessAgentRegistration'),
+    raw: data,
+  };
+}

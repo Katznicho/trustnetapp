@@ -14,12 +14,15 @@ type Props = {
   value: CollectionMethod;
   onChange: (value: CollectionMethod) => void;
   disabled?: boolean;
+  /** Restrict which methods are shown (defaults to all) */
+  methods?: CollectionMethod[];
 };
 
-export function CollectionMethodPicker({ value, onChange, disabled }: Props) {
+export function CollectionMethodPicker({ value, onChange, disabled, methods }: Props) {
+  const visible = methods ? METHODS.filter((m) => methods.includes(m.value)) : METHODS;
   return (
     <View style={styles.row}>
-      {METHODS.map((method) => {
+      {visible.map((method) => {
         const selected = value === method.value;
         return (
           <Pressable

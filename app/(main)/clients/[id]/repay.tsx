@@ -11,6 +11,7 @@ import {
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 
 import { CollectionMethodPicker, type CollectionMethod } from '@/components/collection-method-picker';
+import { useCashCollection } from '@/store/agentSettingsStore';
 import { FormTextInput, KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { registerLoanRepayment, sendLoanRepaymentStkPush } from '@/services/customers';
@@ -34,6 +35,12 @@ export default function RepayLoanScreen() {
 
   const [amount, setAmount] = useState('');
   const [collectionMethod, setCollectionMethod] = useState<CollectionMethod>('cash');
+  const { cashEnabled } = useCashCollection('loanCollection');
+
+  // Cash collection is switched off for this agent: fall back to mobile money
+  useEffect(() => {
+    if (!cashEnabled && collectionMethod === 'cash') setCollectionMethod('airtel');
+  }, [cashEnabled, collectionMethod]);
   const [phoneNo, setPhoneNo] = useState(client?.phoneNumber || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -71,6 +78,9 @@ export default function RepayLoanScreen() {
 
     setIsSubmitting(true);
     try {
+      if (collectionMethod === 'cash' && !cashEnabled) {
+        throw new Error('Cash collection is not enabled for your account. Use Airtel Money or MTN MoMo.');
+      }
       if (collectionMethod === 'cash') {
         await registerLoanRepayment(loanNo, agentId, repaymentAmount);
         Alert.alert(
@@ -153,6 +163,7 @@ export default function RepayLoanScreen() {
         <View style={styles.formGroup}>
           <Text style={styles.label}>Collection Method *</Text>
           <CollectionMethodPicker
+            methods={cashEnabled ? undefined : ['airtel', 'mtn']}
             value={collectionMethod}
             onChange={setCollectionMethod}
             disabled={isSubmitting}

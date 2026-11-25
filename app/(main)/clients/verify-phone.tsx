@@ -11,9 +11,15 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { Countdown, ONBOARDING_STEPS, StepIndicator } from '@/components/form-kit';
 import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
-import { verifyCustomerRegistrationSMSOTP, verifyCustomerRegistrationEmailOTP } from '@/services/customers';
+import {
+  sendCustomerRegistrationEmailOTP,
+  sendCustomerRegistrationSMSOTP,
+  verifyCustomerRegistrationEmailOTP,
+  verifyCustomerRegistrationSMSOTP,
+} from '@/services/customers';
 
 export default function VerifyPhoneScreen() {
   const params = useLocalSearchParams<{
@@ -252,9 +258,9 @@ export default function VerifyPhoneScreen() {
   };
 
   const handleFinalSubmission = async () => {
-    // Navigate to success screen with all data for final submission
+    // Collect the registration fee (STK push) before final submission
     router.replace({
-      pathname: '/(main)/clients/register-success',
+      pathname: '/(main)/clients/registration-fee',
       params: {
         registrationNo: params.registrationNo,
         name: params.name,
@@ -271,11 +277,27 @@ export default function VerifyPhoneScreen() {
   };
 
   const handleResendOtp = async () => {
+    if (!params.registrationNo) {
+      showMessage('error', 'Registration number is missing. Please start the registration again.');
+      return;
+    }
     setCanResend(false);
-    setTimer(60);
-    setOtp(['', '', '', '', '', '']);
-    // TODO: Call resend OTP API
-    showMessage('success', 'A new OTP has been sent to your phone number.');
+    try {
+      if (needsEmailOtp) {
+        await sendCustomerRegistrationEmailOTP(params.registrationNo);
+        setEmailOtp(['', '', '', '', '', '']);
+        showMessage('success', `A new code has been sent to ${params.email}.`);
+      } else {
+        await sendCustomerRegistrationSMSOTP(params.registrationNo);
+        setOtp(['', '', '', '', '', '']);
+        showMessage('success', `A new code has been sent to ${params.phoneNumber}.`);
+      }
+      setTimer(60);
+    } catch (error: any) {
+      // Let the agent try again straight away
+      setCanResend(true);
+      showMessage('error', error.message || 'Could not resend the code. Please try again.');
+    }
   };
 
   const isOtpComplete = otp.every((digit) => digit !== '');
@@ -293,16 +315,20 @@ export default function VerifyPhoneScreen() {
           <Text style={styles.subtitle}>
             {needsEmailOtp ? (
               <>
-                We've sent a 6-digit verification code to{'\n'}
+                We’ve sent a 6-digit verification code to{'\n'}
                 <Text style={styles.phoneNumber}>{params.email}</Text>
               </>
             ) : (
               <>
-                We've sent a 6-digit verification code to{'\n'}
+                We’ve sent a 6-digit verification code to{'\n'}
                 <Text style={styles.phoneNumber}>{params.phoneNumber}</Text>
               </>
             )}
           </Text>
+        </View>
+
+        <View style={{ marginBottom: 20 }}>
+          <StepIndicator steps={ONBOARDING_STEPS} current={3} />
         </View>
 
         {/* Message Banner */}
@@ -405,13 +431,19 @@ export default function VerifyPhoneScreen() {
         )}
 
         <View style={styles.resendContainer}>
-          <Text style={styles.resendText}>Didn't receive the code?</Text>
+          <Text style={styles.resendText}>Didn’t receive the code?</Text>
           {canResend ? (
-            <Pressable onPress={handleResendOtp} disabled={isVerifying}>
-              <Text style={styles.resendLink}>Resend OTP</Text>
+            <Pressable
+              onPress={handleResendOtp}
+              disabled={isVerifying}
+              style={({ pressed }) => [styles.resendButton, pressed && { opacity: 0.7 }]}
+              hitSlop={8}
+            >
+              <Ionicons name="refresh" size={16} color={Colors.secondary} />
+              <Text style={styles.resendLink}>Resend code</Text>
             </Pressable>
           ) : (
-            <Text style={styles.timerText}>Resend in {timer}s</Text>
+            <Countdown compact remaining={timer} total={60} label="Resend code in" />
           )}
         </View>
       </KeyboardAwareForm>
@@ -428,7 +460,7 @@ const styles = StyleSheet.create({
     paddingTop: 60,
   },
   header: {
-    marginBottom: 32,
+    marginBottom: 20,
   },
   backButton: {
     marginBottom: 16,
@@ -504,7 +536,12 @@ const styles = StyleSheet.create({
   resendLink: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#0A2351',
+    color: Colors.secondary,
+  },
+  resendButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   timerText: {
     fontSize: 14,

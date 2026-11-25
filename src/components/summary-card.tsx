@@ -1,98 +1,98 @@
-import { ReactNode } from 'react';
-import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colors } from '@/constants/colors';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const CARD_PADDING = 20; // Container padding
-const CARD_GAP = 14; // Gap between cards
-const CARD_WIDTH = (SCREEN_WIDTH - CARD_PADDING * 2 - CARD_GAP) / 2;
+export type CardTone = 'navy' | 'blue' | 'green' | 'amber' | 'red' | 'neutral';
+
+export const toneColors: Record<CardTone, { fg: string; bg: string }> = {
+  navy: { fg: Colors.primary, bg: '#E6EBF4' },
+  blue: { fg: Colors.secondary, bg: Colors.infoLight },
+  green: { fg: '#047857', bg: Colors.successLight },
+  amber: { fg: '#B45309', bg: Colors.warningLight },
+  red: { fg: '#B91C1C', bg: Colors.errorLight },
+  neutral: { fg: Colors.textTertiary, bg: '#EEF2F6' },
+};
 
 type SummaryCardProps = {
   title: string;
-  value: ReactNode;
+  value: string;
   helperText?: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  tone?: CardTone;
   onPress?: () => void;
 };
 
-export function SummaryCard({ title, value, helperText, onPress }: SummaryCardProps) {
-  const content = (
-    <>
-      <Text style={styles.title}>{title}</Text>
-      {typeof value === 'string' || typeof value === 'number' ? (
-        <Text 
-          style={styles.value}
-          numberOfLines={2}
-          adjustsFontSizeToFit
-          minimumFontScale={0.7}
-        >
-          {value}
+export function SummaryCard({ title, value, helperText, icon, tone = 'navy', onPress }: SummaryCardProps) {
+  const colors = toneColors[tone];
+
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={`${title}: ${value}`}
+    >
+      <View style={[styles.iconWrap, { backgroundColor: colors.bg }]}>
+        <Ionicons name={icon} size={18} color={colors.fg} />
+      </View>
+      <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+        {value}
+      </Text>
+      <Text style={styles.title} numberOfLines={1}>
+        {title}
+      </Text>
+      {helperText ? (
+        <Text style={styles.helper} numberOfLines={1}>
+          {helperText}
         </Text>
-      ) : (
-        value
-      )}
-      {helperText ? <Text style={styles.helper}>{helperText}</Text> : null}
-    </>
+      ) : null}
+    </Pressable>
   );
-
-  if (onPress) {
-    return (
-      <Pressable
-        style={({ pressed }) => [
-          styles.container,
-          styles.pressable,
-          pressed && styles.pressed,
-        ]}
-        onPress={onPress}
-      >
-        {content}
-      </Pressable>
-    );
-  }
-
-  return <View style={styles.container}>{content}</View>;
 }
 
 const styles = StyleSheet.create({
-  container: {
-    width: CARD_WIDTH,
-    padding: 18,
+  card: {
+    flex: 1,
+    padding: 16,
     borderRadius: 16,
     backgroundColor: Colors.surface,
-    gap: 10,
-    shadowColor: Colors.shadow,
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 6,
     borderWidth: 1,
     borderColor: Colors.borderLight,
-  },
-  pressable: {
-    // Additional styles for pressable cards
+    shadowColor: Colors.primary,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   pressed: {
-    opacity: 0.7,
+    backgroundColor: '#F4F7FB',
     transform: [{ scale: 0.98 }],
   },
-  title: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
+  iconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
   },
   value: {
-    fontSize: 18,
+    fontSize: 22,
     fontWeight: '700',
-    color: Colors.primary,
-    letterSpacing: -0.3,
-    flexShrink: 1,
+    color: Colors.textPrimary,
+    letterSpacing: -0.5,
+  },
+  title: {
+    marginTop: 2,
+    fontSize: 13,
+    fontWeight: '500',
+    color: Colors.textSecondary,
   },
   helper: {
+    marginTop: 6,
     fontSize: 12,
     color: Colors.textTertiary,
   },
 });
-
-

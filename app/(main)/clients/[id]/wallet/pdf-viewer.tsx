@@ -68,10 +68,6 @@ export default function PDFViewerScreen() {
 
         // Create data URI for PDF - this works better in WebView
         const dataUri = `data:application/pdf;base64,${base64Data}`;
-        console.log('=== PDF Viewer ===');
-        console.log('Base64 data length:', base64Data.length);
-        console.log('Data URI length:', dataUri.length);
-        console.log('Data URI preview (first 100 chars):', dataUri.substring(0, 100));
         setPdfUri(dataUri);
       } catch (error: any) {
         setError(error.message || 'Failed to load PDF. Please try again.');

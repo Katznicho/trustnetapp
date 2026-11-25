@@ -33,8 +33,6 @@ export default function LoansDueTodayScreen() {
     setError(null);
     try {
       const data = await getAgentLoansDueToday(agentId);
-      console.log('=== Loans Due Today - Raw API Response ===');
-      console.log(JSON.stringify(data, null, 2));
       setLoans(Array.isArray(data) ? data : []);
     } catch (err: any) {
       setError(err.message || 'Failed to load loans due today');

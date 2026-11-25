@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 
 import { CollectionMethodPicker, type CollectionMethod } from '@/components/collection-method-picker';
+import { useCashCollection } from '@/store/agentSettingsStore';
 import { FormTextInput, KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
 import { getAllLoans, registerLoanRepayment, sendLoanRepaymentStkPush } from '@/services/customers';
@@ -29,6 +30,12 @@ export default function RecordRepaymentScreen() {
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
   const [amount, setAmount] = useState('');
   const [collectionMethod, setCollectionMethod] = useState<CollectionMethod>('cash');
+  const { cashEnabled } = useCashCollection('loanCollection');
+
+  // Cash collection is switched off for this agent: fall back to mobile money
+  useEffect(() => {
+    if (!cashEnabled && collectionMethod === 'cash') setCollectionMethod('airtel');
+  }, [cashEnabled, collectionMethod]);
   const [phoneNo, setPhoneNo] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingLoans, setIsLoadingLoans] = useState(false);
@@ -138,6 +145,9 @@ export default function RecordRepaymentScreen() {
 
     setIsSaving(true);
     try {
+      if (collectionMethod === 'cash' && !cashEnabled) {
+        throw new Error('Cash collection is not enabled for your account. Use Airtel Money or MTN MoMo.');
+      }
       if (collectionMethod === 'cash') {
         await registerLoanRepayment(selectedLoan.loanNo, agent.id, parsedAmount);
         Alert.alert(
@@ -319,6 +329,7 @@ export default function RecordRepaymentScreen() {
         <View style={styles.formGroup}>
           <Text style={styles.label}>Collection Method *</Text>
           <CollectionMethodPicker
+            methods={cashEnabled ? undefined : ['airtel', 'mtn']}
             value={collectionMethod}
             onChange={setCollectionMethod}
             disabled={isSaving}

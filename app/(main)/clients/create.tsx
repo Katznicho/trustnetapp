@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
@@ -6,1114 +7,987 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Image,
   Modal,
   Platform,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
+import {
+  ActionButton,
+  DateField,
+  Field,
+  FieldLabel,
+  FormHeader,
+  FormSection,
+  ONBOARDING_STEPS,
+  OptionChips,
+  StatusBanner,
+  StepIndicator,
+  VerifiedRow,
+  formScreen,
+} from '@/components/form-kit';
 import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
 import { Colors } from '@/constants/colors';
-import { createCustomer, getSalutations, sendCustomerRegistrationEmailOTP, sendCustomerRegistrationSMSOTP, type Salutation } from '@/services/customers';
-import { useClientsStore } from '@/store/clientsStore';
+import {
+  checkCustomerAccountExists,
+  createCustomer,
+  getSalutations,
+  sendCustomerRegistrationEmailOTP,
+  sendCustomerRegistrationSMSOTP,
+  validateNIN,
+  validatePhoneNo,
+  type PhoneKyc,
+  type Salutation,
+} from '@/services/customers';
 import { useSessionStore } from '@/store/sessionStore';
-import { Ionicons } from '@expo/vector-icons';
 
-// Format phone number to 256 format (Uganda country code)
-const formatPhoneNumber = (phone: string): string => {
-  let cleaned = phone.replace(/\D/g, '');
-  if (cleaned.startsWith('0')) {
-    cleaned = '256' + cleaned.substring(1);
-  } else if (!cleaned.startsWith('256')) {
-    cleaned = '256' + cleaned;
-  }
-  return cleaned;
+type Step = 'phone' | 'nin' | 'details';
+const STEP_INDEX: Record<Step, number> = { phone: 0, nin: 1, details: 2 };
+
+type Banner = { tone: 'success' | 'error' | 'info' | 'warning'; title: string; message?: string } | null;
+type ImageSlot = 'front' | 'back' | 'customer';
+
+const DEFAULT_SALUTATIONS: Salutation[] = [
+  { code: 'MR', description: 'Mr.' },
+  { code: 'MRS', description: 'Mrs.' },
+];
+
+/* ---------------------------- helpers ---------------------------- */
+
+/** Reduce any input (07…, 7…, 2567…, +256 7…) to the 9-digit local number */
+const toLocalPhone = (input: string) => {
+  let digits = input.replace(/\D/g, '');
+  if (digits.startsWith('256')) digits = digits.slice(3);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits.slice(0, 9);
 };
+const isValidLocalPhone = (local: string) => /^7\d{8}$/.test(local);
+const displayPhone = (full: string) => full.replace(/^256(\d{3})(\d{3})(\d{3})$/, '+256 $1 $2 $3');
 
-// Robust base64 conversion with fallbacks (same as quisat project)
+const normalizeNin = (input: string) => input.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 14);
+const isValidNin = (nin: string) => /^[A-Z0-9]{14}$/.test(nin);
+
+const titleCase = (s: string) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+
+const maxDob = (() => {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - 18);
+  return d;
+})();
+
 const convertToBase64 = async (uri: string): Promise<string> => {
   try {
-    // Try FileSystem with string encoding first (most compatible)
+    return await FileSystem.readAsStringAsync(uri, { encoding: 'base64' as any });
+  } catch {
     try {
-      const base64 = await FileSystem.readAsStringAsync(uri, {
-        encoding: 'base64' as any,
-      });
-      return base64;
-    } catch (fsError) {
-      // If that fails, try with EncodingType enum
-      try {
-        const encoding = (FileSystem as any).EncodingType?.Base64 || 'base64';
-        const base64 = await FileSystem.readAsStringAsync(uri, {
-          encoding: encoding as any,
-        });
-        return base64;
-      } catch (fsError2) {
-        // Last resort: use fetch and convert manually
-        const response = await fetch(uri);
-        const blob = await response.blob();
+      const encoding = (FileSystem as any).EncodingType?.Base64 || 'base64';
+      return await FileSystem.readAsStringAsync(uri, { encoding });
+    } catch {
+      const response = await fetch(uri);
+      const blob = await response.blob();
+      return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        return new Promise((resolve, reject) => {
-          reader.onloadend = () => {
-            const result = reader.result as string;
-            // Remove data URL prefix if present
-            const base64String = result.includes(',') ? result.split(',')[1] : result;
-            resolve(base64String);
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-      }
+        reader.onloadend = () => {
+          const result = reader.result as string;
+          resolve(result.includes(',') ? result.split(',')[1] : result);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
     }
-  } catch (error) {
-    throw error;
   }
 };
 
-export default function ClientCreateScreen() {
-  const agent = useSessionStore((state) => state.agent);
-  const agentId = agent?.id ?? '';
-  const fetchClients = useClientsStore((state) => state.fetchClients);
+/* ----------------------------- screen ---------------------------- */
 
+export default function ClientCreateScreen() {
+  const agentId = useSessionStore((state) => state.agent?.id ?? '');
+
+  const [step, setStep] = useState<Step>('phone');
+
+  // Step 1: phone
+  const [phoneInput, setPhoneInput] = useState('');
+  const [phoneBusy, setPhoneBusy] = useState<string | null>(null);
+  const [phoneBanner, setPhoneBanner] = useState<Banner>(null);
+  const [verifiedPhone, setVerifiedPhone] = useState<{ phone: string; name?: string; kyc?: PhoneKyc } | null>(null);
+  // Phone validated by the telco, waiting for the agent to confirm the registered name
+  const [phoneMatch, setPhoneMatch] = useState<{ phone: string; kyc: PhoneKyc } | null>(null);
+
+  // Step 2: NIN
+  const [ninInput, setNinInput] = useState('');
+  const [ninBusy, setNinBusy] = useState(false);
+  const [ninBanner, setNinBanner] = useState<Banner>(null);
+  const [verifiedNin, setVerifiedNin] = useState<{ nin: string; name?: string } | null>(null);
+
+  // Step 3: details
   const [salutation, setSalutation] = useState('');
   const [salutations, setSalutations] = useState<Salutation[]>([]);
   const [isLoadingSalutations, setIsLoadingSalutations] = useState(true);
   const [firstName, setFirstName] = useState('');
   const [otherName, setOtherName] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [dateofBirth, setDateofBirth] = useState('');
   const [gender, setGender] = useState<'male' | 'female'>('male');
-  const [idNumber, setIdNumber] = useState('');
-  const [idFrontImage, setIdFrontImage] = useState<string | null>(null);
-  const [idBackImage, setIdBackImage] = useState<string | null>(null);
-  const [customerPhoto, setCustomerPhoto] = useState<string | null>(null);
-  const [isPickingCustomerPhoto, setIsPickingCustomerPhoto] = useState(false);
-  const [isPickingFrontImage, setIsPickingFrontImage] = useState(false);
-  const [isPickingBackImage, setIsPickingBackImage] = useState(false);
+  const [images, setImages] = useState<Record<ImageSlot, string | null>>({ front: null, back: null, customer: null });
+  const [pickingSlot, setPickingSlot] = useState<ImageSlot | null>(null);
+  const [sourceSheetFor, setSourceSheetFor] = useState<ImageSlot | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [showImageSourceModal, setShowImageSourceModal] = useState(false);
-  const [pendingImageType, setPendingImageType] = useState<'front' | 'back' | 'customer' | null>(null);
+  const [savingLabel, setSavingLabel] = useState('');
+  const [showErrors, setShowErrors] = useState(false);
 
+  const localPhone = toLocalPhone(phoneInput);
+  const nin = normalizeNin(ninInput);
+
+  /* ---------- salutations ---------- */
   useEffect(() => {
-    // Fetch salutations from API
-    const fetchSalutations = async () => {
+    (async () => {
       try {
-        setIsLoadingSalutations(true);
         const data = await getSalutations();
-        
-        if (data && Array.isArray(data) && data.length > 0) {
-          const validSalutations = data.filter((s: any) => 
-            s && typeof s === 'object' && s.code && typeof s.code === 'string'
-          ) as Salutation[];
-          
-          if (validSalutations.length > 0) {
-            setSalutations(validSalutations);
-            if (!salutation && validSalutations[0]?.code) {
-              setSalutation(validSalutations[0].code);
-            }
-          } else {
-            const defaultSalutations: Salutation[] = [
-              { code: 'MR', description: 'Mr.' },
-              { code: 'MRS', description: 'Mrs.' }
-            ];
-            setSalutations(defaultSalutations);
-            if (!salutation) {
-              setSalutation('MR');
-            }
-          }
-        } else {
-          const defaultSalutations: Salutation[] = [
-            { code: 'MR', description: 'Mr.' },
-            { code: 'MRS', description: 'Mrs.' }
-          ];
-          setSalutations(defaultSalutations);
-          if (!salutation) {
-            setSalutation('MR');
-          }
-        }
-      } catch (error) {
-        const defaultSalutations: Salutation[] = [
-          { code: 'MR', description: 'Mr.' },
-          { code: 'MRS', description: 'Mrs.' }
-        ];
-        setSalutations(defaultSalutations);
-        if (!salutation) {
-          setSalutation('MR');
-        }
+        const valid = (Array.isArray(data) ? data : []).filter(
+          (s: any) => s && typeof s.code === 'string' && s.code
+        ) as Salutation[];
+        const list = valid.length > 0 ? valid : DEFAULT_SALUTATIONS;
+        setSalutations(list);
+        setSalutation((cur) => cur || list[0].code);
+      } catch {
+        setSalutations(DEFAULT_SALUTATIONS);
+        setSalutation((cur) => cur || 'MR');
       } finally {
         setIsLoadingSalutations(false);
       }
-    };
-
-    fetchSalutations();
+    })();
   }, []);
 
-  // Request image picker permissions
-  const requestImagePermissions = async (source: 'camera' | 'gallery') => {
-    if (Platform.OS === 'web') {
-      return true;
-    }
-
-    if (source === 'camera') {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert(
-          'Permission Required',
-          'Sorry, we need camera permissions to take photos!',
-          [{ text: 'OK' }]
-        );
-        return false;
-      }
-    } else {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert(
-          'Permission Required',
-          'Sorry, we need camera roll permissions to upload ID images!',
-          [{ text: 'OK' }]
-        );
-        return false;
-      }
-    }
-    return true;
+  /* ---------- back navigation steps back through the wizard ---------- */
+  const goBack = () => {
+    if (isSaving) return;
+    if (step === 'details') setStep('nin');
+    else if (step === 'nin') setStep('phone');
+    else router.back();
   };
 
-  const pickImageFromSource = async (type: 'front' | 'back' | 'customer', source: 'camera' | 'gallery') => {
-    // Set the appropriate loading state
-    if (type === 'customer') {
-      setIsPickingCustomerPhoto(true);
-    } else if (type === 'front') {
-      setIsPickingFrontImage(true);
-    } else if (type === 'back') {
-      setIsPickingBackImage(true);
-    }
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (step === 'phone') return false;
+      goBack();
+      return true;
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, isSaving]);
+
+  /* ---------- step 1: phone ---------- */
+  const handleVerifyPhone = async () => {
+    if (!isValidLocalPhone(localPhone) || phoneBusy) return;
+    const phone = `256${localPhone}`;
+    setPhoneBanner(null);
+    setPhoneMatch(null);
 
     try {
-      setShowImageSourceModal(false);
-      
-      // Request permissions first
-      const hasPermission = await requestImagePermissions(source);
-      if (!hasPermission) {
-        if (type === 'customer') {
-          setIsPickingCustomerPhoto(false);
-        } else if (type === 'front') {
-          setIsPickingFrontImage(false);
-        } else if (type === 'back') {
-          setIsPickingBackImage(false);
-        }
+      setPhoneBusy('Checking for existing account…');
+      const account = await checkCustomerAccountExists(phone);
+      if (account.ok) {
+        setPhoneBanner({
+          tone: 'error',
+          title: 'Customer already registered',
+          message:
+            account.message ||
+            `An account already exists for ${displayPhone(phone)}${account.name ? ` (${account.name})` : ''}.`,
+        });
         return;
       }
 
-      // Use MediaType for new API, fallback to MediaTypeOptions for older versions
-      let mediaType: any = 'images';
-      try {
-        if ((ImagePicker as any).MediaType?.Images !== undefined) {
-          mediaType = (ImagePicker as any).MediaType.Images;
-        } else if (ImagePicker.MediaTypeOptions?.Images !== undefined) {
-          mediaType = ImagePicker.MediaTypeOptions.Images;
-        }
-      } catch (e) {
-        // Use default 'images' string
+      setPhoneBusy('Looking up registered name…');
+      const validation = await validatePhoneNo(phone);
+      if (!validation.ok || !validation.kyc) {
+        setPhoneBanner({
+          tone: 'error',
+          title: 'Phone number could not be validated',
+          message: validation.message || 'Check the number with the customer and try again.',
+        });
+        return;
       }
 
-      const options = {
-        mediaTypes: mediaType,
-        allowsEditing: true,
-        aspect: [4, 3] as [number, number],
-        quality: 0.8,
-      };
-
-      const result = source === 'camera'
-        ? await ImagePicker.launchCameraAsync(options)
-        : await ImagePicker.launchImageLibraryAsync(options);
-
-      if (!result.canceled && result.assets && result.assets[0]) {
-        const imageUri = result.assets[0].uri;
-        if (type === 'front') {
-          setIdFrontImage(imageUri);
-        } else if (type === 'back') {
-          setIdBackImage(imageUri);
-        } else if (type === 'customer') {
-          setCustomerPhoto(imageUri);
-        }
-      }
-    } catch (error) {
-      Alert.alert('Error', `Failed to ${source === 'camera' ? 'take' : 'pick'} image. Please try again.`);
+      // Show the registered name and let the agent confirm it is the customer
+      setPhoneMatch({ phone, kyc: validation.kyc });
+    } catch (error: any) {
+      setPhoneBanner({
+        tone: 'error',
+        title: 'Verification failed',
+        message: error.message || 'Unable to verify the phone number. Check your connection and try again.',
+      });
     } finally {
-      if (type === 'customer') {
-        setIsPickingCustomerPhoto(false);
-      } else if (type === 'front') {
-        setIsPickingFrontImage(false);
-      } else if (type === 'back') {
-        setIsPickingBackImage(false);
+      setPhoneBusy(null);
+    }
+  };
+
+  const confirmPhoneMatch = () => {
+    if (!phoneMatch) return;
+    // If the number changed, the previously verified NIN no longer applies
+    if (verifiedPhone?.phone !== phoneMatch.phone) {
+      setVerifiedNin(null);
+      setNinBanner(null);
+    }
+    const { kyc } = phoneMatch;
+    setVerifiedPhone({ phone: phoneMatch.phone, name: titleCase(kyc.fullName), kyc });
+    // Prefill names from the telco record; the agent can still edit them
+    setFirstName(titleCase(kyc.firstName));
+    setOtherName(titleCase([kyc.middleName, kyc.surname].filter(Boolean).join(' ')));
+    setPhoneMatch(null);
+    setStep('nin');
+  };
+
+  /* ---------- step 2: NIN ---------- */
+  const prefillFromNin = (ninValue: string, registeredName?: string) => {
+    // Ugandan NINs start with CM (male) or CF (female)
+    if (ninValue.startsWith('CF')) setGender('female');
+    else if (ninValue.startsWith('CM')) setGender('male');
+
+    if (registeredName && !firstName.trim() && !otherName.trim()) {
+      const parts = titleCase(registeredName).split(/\s+/).filter(Boolean);
+      if (parts.length > 0) {
+        setFirstName(parts[0]);
+        setOtherName(parts.slice(1).join(' '));
       }
-      setPendingImageType(null);
     }
   };
 
-  const showImageSourceSelection = (type: 'front' | 'back' | 'customer') => {
-    setPendingImageType(type);
-    setShowImageSourceModal(true);
-  };
-
-  const removeImage = (type: 'front' | 'back' | 'customer') => {
-    if (type === 'front') {
-      setIdFrontImage(null);
-    } else if (type === 'back') {
-      setIdBackImage(null);
-    } else if (type === 'customer') {
-      setCustomerPhoto(null);
+  const handleVerifyNin = async () => {
+    if (!isValidNin(nin) || ninBusy) return;
+    setNinBanner(null);
+    setNinBusy(true);
+    try {
+      const result = await validateNIN(nin);
+      if (!result.ok) {
+        setNinBanner({
+          tone: 'error',
+          title: 'NIN could not be validated',
+          message: result.message || 'Confirm the NIN on the customer’s National ID card and try again.',
+        });
+        return;
+      }
+      setVerifiedNin({ nin, name: result.name });
+      prefillFromNin(nin, result.name);
+      setStep('details');
+    } catch (error: any) {
+      setNinBanner({
+        tone: 'error',
+        title: 'Verification failed',
+        message: error.message || 'Unable to validate the NIN. Check your connection and try again.',
+      });
+    } finally {
+      setNinBusy(false);
     }
   };
 
-  const canSubmit = 
-    salutation && salutation.trim() &&
-    firstName.trim() && 
-    otherName.trim() &&
-    phoneNumber.trim() && 
-    idNumber.trim() &&
-    address.trim() &&
-    city.trim() &&
-    dateofBirth.trim();
+  const skipNin = () => {
+    setVerifiedNin(null);
+    setNinInput('');
+    setNinBanner(null);
+    setStep('details');
+  };
+
+  /* ---------- step 3: images ---------- */
+  const pickImage = async (slot: ImageSlot, source: 'camera' | 'gallery') => {
+    setSourceSheetFor(null);
+    setPickingSlot(slot);
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } =
+          source === 'camera'
+            ? await ImagePicker.requestCameraPermissionsAsync()
+            : await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          Alert.alert(
+            'Permission Required',
+            source === 'camera'
+              ? 'Camera access is needed to take photos.'
+              : 'Photo library access is needed to choose images.'
+          );
+          return;
+        }
+      }
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: slot === 'customer' ? [1, 1] : [4, 3],
+        quality: 0.7,
+      };
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync(options)
+          : await ImagePicker.launchImageLibraryAsync(options);
+      if (!result.canceled && result.assets?.[0]) {
+        setImages((prev) => ({ ...prev, [slot]: result.assets[0].uri }));
+      }
+    } catch {
+      Alert.alert('Error', `Failed to ${source === 'camera' ? 'take' : 'choose'} the image. Please try again.`);
+    } finally {
+      setPickingSlot(null);
+    }
+  };
+
+  /* ---------- submit ---------- */
+  const errors = {
+    salutation: !salutation ? 'Select a salutation' : null,
+    firstName: !firstName.trim() ? 'Enter the first name' : null,
+    otherName: !otherName.trim() ? 'Enter the other name(s)' : null,
+    dateofBirth: !dateofBirth ? 'Select the date of birth' : null,
+    address: !address.trim() ? 'Enter the address' : null,
+    city: !city.trim() ? 'Enter the city or town' : null,
+    email: email.trim() && !/^\S+@\S+\.\S+$/.test(email.trim()) ? 'Enter a valid email address' : null,
+  };
+  const hasErrors = Object.values(errors).some(Boolean);
+  const err = (key: keyof typeof errors) => (showErrors ? errors[key] : null);
 
   const handleSubmit = async () => {
-    if (!canSubmit || isSaving || !agentId) {
+    if (isSaving || !agentId || !verifiedPhone) return;
+    const ninValue = verifiedNin?.nin ?? '';
+    if (hasErrors) {
+      setShowErrors(true);
+      Alert.alert('Missing details', 'Please complete the highlighted fields.');
       return;
     }
 
     setIsSaving(true);
     try {
-      const formattedPhone = formatPhoneNumber(phoneNumber.trim());
-      const customerEmail = email.trim() || `${formattedPhone.replace(/\s+/g, '')}@trustnet.local`;
+      const phone = verifiedPhone.phone;
+      const customerEmail = email.trim() || `${phone}@trustnet.local`;
 
-      // Convert customer photo to base64 if it exists
-      let customerPhotoBase64 = '';
-      if (customerPhoto) {
+      setSavingLabel('Preparing documents…');
+      const encode = async (uri: string | null) => {
+        if (!uri) return '';
         try {
-          const base64 = await convertToBase64(customerPhoto);
-          
-          // Check size - if too large, skip it (photos are optional)
-          if (base64.length > 5000000) {
-          } else {
-            customerPhotoBase64 = base64;
-          }
-        } catch (error) {
-          // Continue without photo if there's an error
+          const b64 = await convertToBase64(uri);
+          return b64.length <= 5_000_000 ? b64 : '';
+        } catch {
+          return '';
         }
+      };
+      const [photoB64, frontB64, backB64] = await Promise.all([
+        encode(images.customer),
+        encode(images.front),
+        encode(images.back),
+      ]);
+
+      const documents: { document_type: string; file_name: string; content: string }[] = [];
+      if (frontB64) {
+        documents.push({ document_type: 'national_id_front', file_name: `ID_Front_${ninValue || phone}.jpg`, content: frontB64 });
       }
-
-      // Convert ID images to Documents array format
-      const documents: Array<{
-        document_type: string;
-        file_name: string;
-        content: string;
-      }> = [];
-
-      // Add front ID image to documents
-      if (idFrontImage) {
-        try {
-          const base64 = await convertToBase64(idFrontImage);
-          if (base64.length <= 5000000) {
-            documents.push({
-              document_type: 'national_id_front',
-              file_name: `ID_Front_${idNumber.trim()}.jpg`,
-              content: base64,
-            });
-          } else {
-          }
-        } catch (error) {
-        }
-      }
-
-      // Add back ID image to documents
-      if (idBackImage) {
-        try {
-          const base64 = await convertToBase64(idBackImage);
-          if (base64.length <= 5000000) {
-            documents.push({
-              document_type: 'national_id_back',
-              file_name: `ID_Back_${idNumber.trim()}.jpg`,
-              content: base64,
-            });
-          } else {
-          }
-        } catch (error) {
-        }
+      if (backB64) {
+        documents.push({ document_type: 'national_id_back', file_name: `ID_Back_${ninValue || phone}.jpg`, content: backB64 });
       }
 
       const customerData = {
         salutation,
         firstName: firstName.trim(),
         otherNames: otherName.trim(),
-        phoneNo: formattedPhone,
+        phoneNo: phone,
         email: customerEmail,
         address: address.trim(),
         city: city.trim(),
         identificationType: 'National ID' as const,
-        identificationNumber: idNumber.trim(),
-        gender: gender,
-        dateofBirth: dateofBirth.trim() || '1990-01-01',
-        ...(customerPhotoBase64 && { customer_photo: customerPhotoBase64 }),
+        identificationNumber: ninValue,
+        gender,
+        dateofBirth,
+        ...(photoB64 && { customer_photo: photoB64 }),
         ...(documents.length > 0 && { Documents: documents }),
       };
 
-      // Create customer registration
+      setSavingLabel('Creating registration…');
       const registrationResult = await createCustomer(customerData, agentId);
-      
-      const registrationNo = registrationResult?.return_value ||
-                            registrationResult?.registrationNo || 
-                            registrationResult?.registration_number ||
-                            registrationResult?.registrationNumber ||
-                            registrationResult?.customerNo ||
-                            registrationResult?.id;
-
+      const registrationNo =
+        registrationResult?.return_value ||
+        registrationResult?.registrationNo ||
+        registrationResult?.registration_number ||
+        registrationResult?.registrationNumber ||
+        registrationResult?.customerNo ||
+        registrationResult?.id;
       if (!registrationNo) {
         throw new Error('Registration number not received. Please try again.');
       }
 
-      // Send OTPs
+      setSavingLabel('Sending verification code…');
       try {
         await sendCustomerRegistrationSMSOTP(String(registrationNo));
-        try {
-          if (customerEmail && !customerEmail.includes('@trustnet.local')) {
-            await sendCustomerRegistrationEmailOTP(String(registrationNo));
-          }
-        } catch (emailOtpError) {
-          // Non-blocking
+        if (!customerEmail.endsWith('@trustnet.local')) {
+          await sendCustomerRegistrationEmailOTP(String(registrationNo)).catch(() => {});
         }
-      } catch (otpError) {
-        // Non-blocking
+      } catch {
+        // Non-blocking: the OTP can be resent from the verification screen
       }
 
-      // Combine firstName and otherName for display name
-      const fullName = `${firstName.trim()} ${otherName.trim()}`.trim();
-
-      // Navigate to verification screen
       router.push({
         pathname: '/(main)/clients/verify-phone',
         params: {
           registrationNo: String(registrationNo),
-          name: fullName,
-          phoneNumber: formattedPhone,
+          name: `${firstName.trim()} ${otherName.trim()}`.trim(),
+          phoneNumber: phone,
           email: customerEmail,
           address: address.trim(),
-          nationalId: idNumber.trim(),
+          nationalId: ninValue,
           idType: 'national_id',
-          idFrontImage: idFrontImage || '',
-          ...(idBackImage && { idBackImage }),
+          idFrontImage: images.front || '',
+          ...(images.back && { idBackImage: images.back }),
           agentId,
         },
       });
-      setIsSaving(false);
     } catch (error: any) {
-      Alert.alert(
-        'Registration Failed',
-        error.message || 'Unable to create registration. Please try again.'
-      );
+      Alert.alert('Registration Failed', error.message || 'Unable to create the registration. Please try again.');
+    } finally {
       setIsSaving(false);
+      setSavingLabel('');
     }
   };
 
+  /* ----------------------------- render ---------------------------- */
+
+  const phoneSummary = verifiedPhone ? (
+    <VerifiedRow
+      icon="call-outline"
+      label="Phone number"
+      value={displayPhone(verifiedPhone.phone)}
+      detail={verifiedPhone.name ? `Registered to ${verifiedPhone.name}` : undefined}
+      onChange={() => setStep('phone')}
+      disabled={isSaving}
+    />
+  ) : null;
+
   return (
-    <View style={styles.container}>
-      <KeyboardAwareForm contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <Pressable style={styles.backButton} onPress={() => router.back()}>
-            <Ionicons name="arrow-back" size={24} color={Colors.primary} />
-          </Pressable>
-          <Text style={styles.title}>Add New Client</Text>
-          <Text style={styles.subtitle}>Enter basic client information</Text>
-        </View>
+    <View style={formScreen.container}>
+      <KeyboardAwareForm contentContainerStyle={formScreen.content}>
+        <FormHeader title="Add New Client" onBack={goBack} />
+        <StepIndicator steps={ONBOARDING_STEPS} current={STEP_INDEX[step]} />
 
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Salutation *</Text>
-          {isLoadingSalutations ? (
-            <View style={[styles.pickerWrapper, { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12 }]}>
-              <ActivityIndicator size="small" color={Colors.primary} />
-              <Text style={styles.loadingText}>Loading...</Text>
-            </View>
-          ) : (
-            <View style={styles.pickerWrapper}>
-              <Picker
-                selectedValue={salutation}
-                onValueChange={(value) => setSalutation(value)}
-                style={styles.picker}
-                enabled={!isSaving}
-              >
-                <Picker.Item label="Select salutation" value="" />
-                {salutations.map((sal) => (
-                  <Picker.Item key={sal.code} label={sal.description} value={sal.code} />
-                ))}
-              </Picker>
-            </View>
-          )}
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>First Name *</Text>
-          <TextInput
-            value={firstName}
-            onChangeText={setFirstName}
-            placeholder="Enter first name"
-            placeholderTextColor="#94A3B8"
-            style={styles.input}
-            editable={!isSaving}
-          />
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Other Name *</Text>
-          <TextInput
-            value={otherName}
-            onChangeText={setOtherName}
-            placeholder="Enter other name(s)"
-            placeholderTextColor="#94A3B8"
-            style={styles.input}
-            editable={!isSaving}
-          />
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Phone Number *</Text>
-          <TextInput
-            value={phoneNumber}
-            onChangeText={(text) => setPhoneNumber(text)}
-            placeholder="e.g. 0700123456"
-            placeholderTextColor="#94A3B8"
-            keyboardType="phone-pad"
-            style={styles.input}
-            editable={!isSaving}
-          />
-          <Text style={styles.helperText}>Will be formatted as 256XXXXXXXXX</Text>
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Email (optional)</Text>
-          <TextInput
-            value={email}
-            onChangeText={setEmail}
-            placeholder="e.g. john@example.com"
-            placeholderTextColor="#94A3B8"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            style={styles.input}
-            editable={!isSaving}
-          />
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Address *</Text>
-          <TextInput
-            value={address}
-            onChangeText={setAddress}
-            placeholder="Enter address"
-            placeholderTextColor="#94A3B8"
-            style={styles.input}
-            editable={!isSaving}
-          />
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>City *</Text>
-          <TextInput
-            value={city}
-            onChangeText={setCity}
-            placeholder="e.g. Kampala"
-            placeholderTextColor="#94A3B8"
-            style={styles.input}
-            editable={!isSaving}
-          />
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Date of Birth *</Text>
-          <TextInput
-            value={dateofBirth}
-            onChangeText={setDateofBirth}
-            placeholder="YYYY-MM-DD (e.g. 1990-01-15)"
-            placeholderTextColor="#94A3B8"
-            style={styles.input}
-            editable={!isSaving}
-          />
-          <Text style={styles.helperText}>Enter date in YYYY-MM-DD format</Text>
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Gender *</Text>
-          <View style={styles.genderContainer}>
-            <Pressable
-              style={[
-                styles.genderButton,
-                gender === 'male' && styles.genderButtonActive,
-              ]}
-              onPress={() => setGender('male')}
-              disabled={isSaving}
+        {/* ------------------------- STEP 1 ------------------------- */}
+        {step === 'phone' ? (
+          <>
+            <FormSection
+              icon="call-outline"
+              title="Mobile number"
             >
-              <Text
-                style={[
-                  styles.genderButtonText,
-                  gender === 'male' && styles.genderButtonTextActive,
-                ]}
-              >
-                Male
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.genderButton,
-                gender === 'female' && styles.genderButtonActive,
-              ]}
-              onPress={() => setGender('female')}
-              disabled={isSaving}
-            >
-              <Text
-                style={[
-                  styles.genderButtonText,
-                  gender === 'female' && styles.genderButtonTextActive,
-                ]}
-              >
-                Female
-              </Text>
-            </Pressable>
-          </View>
-        </View>
+              <Field
+                label="Phone number"
+                required
+                large
+                prefix="+256"
+                value={localPhone}
+                onChangeText={(text) => {
+                  setPhoneInput(text);
+                  setPhoneBanner(null);
+                  setPhoneMatch(null);
+                }}
+                placeholder="7XX XXX XXX"
+                keyboardType="phone-pad"
+                maxLength={13}
+                editable={!phoneBusy}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={handleVerifyPhone}
+                error={
+                  localPhone.length === 9 && !isValidLocalPhone(localPhone)
+                    ? 'Ugandan mobile numbers start with 7'
+                    : null
+                }
+                trailing={
+                  isValidLocalPhone(localPhone) ? (
+                    <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+                  ) : null
+                }
+              />
+            </FormSection>
 
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>National ID Number *</Text>
-          <TextInput
-            value={idNumber}
-            onChangeText={setIdNumber}
-            placeholder="Enter national ID number"
-            placeholderTextColor="#94A3B8"
-            style={styles.input}
-            editable={!isSaving}
-          />
-        </View>
+            {phoneBusy ? <StatusBanner tone="info" loading title={phoneBusy} /> : null}
+            {phoneBanner ? <StatusBanner {...phoneBanner} /> : null}
 
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Customer Photo (Optional)</Text>
-          <Text style={styles.helperText}>Upload a photo of the customer</Text>
-          {customerPhoto ? (
-            <View style={styles.customerPhotoContainer}>
-              <Image source={{ uri: customerPhoto }} style={styles.customerPhotoPreview} />
-              <Pressable
-                style={styles.removeImageButton}
-                onPress={() => removeImage('customer')}
-                disabled={isSaving || isPickingCustomerPhoto}
-              >
-                <Ionicons name="close-circle" size={24} color={Colors.error} />
-              </Pressable>
-            </View>
-          ) : (
-            <Pressable
-              style={[styles.imageUploadButton, (isSaving || isPickingCustomerPhoto) && styles.imageUploadButtonDisabled]}
-              onPress={() => showImageSourceSelection('customer')}
-              disabled={isSaving || isPickingCustomerPhoto}
-            >
-              {isPickingCustomerPhoto ? (
-                <ActivityIndicator size="small" color={Colors.primary} />
-              ) : (
-                <>
-                  <Ionicons name="person-outline" size={24} color={Colors.primary} />
-                  <Text style={styles.imageUploadButtonText}>Upload Customer Photo</Text>
-                </>
-              )}
-            </Pressable>
-          )}
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>ID Images (Optional)</Text>
-          <Text style={styles.helperText}>Upload front and back of National ID</Text>
-          
-          <View style={styles.imageUploadContainer}>
-            {/* Front ID Image */}
-            <View style={styles.imageUploadItem}>
-              <Text style={styles.imageUploadLabel}>Front of ID</Text>
-              {idFrontImage ? (
-                <View style={styles.imagePreviewContainer}>
-                  <Image source={{ uri: idFrontImage }} style={styles.imagePreview} />
-                  <Pressable
-                    style={styles.removeImageButton}
-                    onPress={() => removeImage('front')}
-                    disabled={isSaving || isPickingFrontImage}
-                  >
-                    <Ionicons name="close-circle" size={24} color={Colors.error} />
-                  </Pressable>
+            {phoneMatch ? (
+              <FormSection icon="person-circle-outline" title="Confirm the customer">
+                <View style={styles.matchCard}>
+                  <Text style={styles.matchLabel}>Registered name</Text>
+                  <Text style={styles.matchName}>{titleCase(phoneMatch.kyc.fullName)}</Text>
                 </View>
-              ) : (
-                <Pressable
-                  style={[styles.imageUploadButton, (isSaving || isPickingFrontImage) && styles.imageUploadButtonDisabled]}
-                  onPress={() => showImageSourceSelection('front')}
-                  disabled={isSaving || isPickingFrontImage}
-                >
-                  {isPickingFrontImage ? (
-                    <ActivityIndicator size="small" color={Colors.primary} />
-                  ) : (
-                    <>
-                      <Ionicons name="camera-outline" size={24} color={Colors.primary} />
-                      <Text style={styles.imageUploadButtonText}>Upload Front</Text>
-                    </>
-                  )}
-                </Pressable>
-              )}
-            </View>
-
-            {/* Back ID Image */}
-            <View style={styles.imageUploadItem}>
-              <Text style={styles.imageUploadLabel}>Back of ID</Text>
-              {idBackImage ? (
-                <View style={styles.imagePreviewContainer}>
-                  <Image source={{ uri: idBackImage }} style={styles.imagePreview} />
-                  <Pressable
-                    style={styles.removeImageButton}
-                    onPress={() => removeImage('back')}
-                    disabled={isSaving || isPickingBackImage}
-                  >
-                    <Ionicons name="close-circle" size={24} color={Colors.error} />
-                  </Pressable>
+                <View style={styles.kycTable}>
+                  {(
+                    [
+                      ['First name', titleCase(phoneMatch.kyc.firstName)],
+                      ['Middle name', titleCase(phoneMatch.kyc.middleName)],
+                      ['Surname', titleCase(phoneMatch.kyc.surname)],
+                      ['Phone number', displayPhone(phoneMatch.kyc.phoneNumber)],
+                      ['Phone status', phoneMatch.kyc.phoneStatus],
+                      ['Lookup status', phoneMatch.kyc.status],
+                    ] as const
+                  ).map(([label, value], i) => (
+                    <View key={label} style={[styles.kycRow, i > 0 && styles.kycRowBorder]}>
+                      <Text style={styles.kycLabel}>{label}</Text>
+                      <Text style={[styles.kycValue, !value && styles.kycEmpty]}>{value || '—'}</Text>
+                    </View>
+                  ))}
                 </View>
+                <ActionButton label="Yes, this is the customer" icon="checkmark" onPress={confirmPhoneMatch} />
+                <ActionButton
+                  label="No, use a different number"
+                  variant="secondary"
+                  onPress={() => {
+                    setPhoneMatch(null);
+                    setPhoneInput('');
+                  }}
+                />
+              </FormSection>
+            ) : (
+              <ActionButton
+                label="Verify phone number"
+                icon="arrow-forward"
+                onPress={handleVerifyPhone}
+                disabled={!isValidLocalPhone(localPhone)}
+                loading={!!phoneBusy}
+                loadingLabel="Verifying…"
+              />
+            )}
+          </>
+        ) : null}
+
+        {/* ------------------------- STEP 2 ------------------------- */}
+        {step === 'nin' ? (
+          <>
+            <FormSection icon="checkmark-done-outline" title="Verified so far">
+              {phoneSummary}
+            </FormSection>
+
+            <FormSection
+              icon="card-outline"
+              title="National ID (NIN)"
+            >
+              <Field
+                label="NIN"
+                optional
+                large
+                value={nin}
+                onChangeText={(text) => {
+                  setNinInput(text);
+                  setNinBanner(null);
+                }}
+                placeholder="CM00000000XXXX"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={20}
+                editable={!ninBusy}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={handleVerifyNin}
+                hint={`${nin.length}/14 characters`}
+                trailing={
+                  isValidNin(nin) ? <Ionicons name="checkmark-circle" size={20} color={Colors.success} /> : null
+                }
+              />
+            </FormSection>
+
+            {ninBusy ? <StatusBanner tone="info" loading title="Validating NIN with NIRA…" /> : null}
+            {ninBanner ? <StatusBanner {...ninBanner} /> : null}
+
+            <ActionButton
+              label="Verify NIN"
+              icon="arrow-forward"
+              onPress={handleVerifyNin}
+              disabled={!isValidNin(nin)}
+              loading={ninBusy}
+              loadingLabel="Verifying…"
+            />
+            <ActionButton
+              label="Continue without NIN"
+              variant="ghost"
+              onPress={skipNin}
+              disabled={ninBusy}
+            />
+          </>
+        ) : null}
+
+        {/* ------------------------- STEP 3 ------------------------- */}
+        {step === 'details' && verifiedPhone ? (
+          <>
+            <FormSection icon="shield-checkmark-outline" title="Identity">
+              {phoneSummary}
+              <View style={styles.divider} />
+              {verifiedNin ? (
+                <VerifiedRow
+                  icon="card-outline"
+                  label="NIN"
+                  value={verifiedNin.nin}
+                  detail={verifiedNin.name ? `Registered to ${verifiedNin.name}` : undefined}
+                  onChange={() => setStep('nin')}
+                  disabled={isSaving}
+                />
               ) : (
-                <Pressable
-                  style={[styles.imageUploadButton, (isSaving || isPickingBackImage) && styles.imageUploadButtonDisabled]}
-                  onPress={() => showImageSourceSelection('back')}
-                  disabled={isSaving || isPickingBackImage}
-                >
-                  {isPickingBackImage ? (
-                    <ActivityIndicator size="small" color={Colors.primary} />
-                  ) : (
-                    <>
-                      <Ionicons name="camera-outline" size={24} color={Colors.primary} />
-                      <Text style={styles.imageUploadButtonText}>Upload Back</Text>
-                    </>
-                  )}
-                </Pressable>
+                <VerifiedRow
+                  icon="card-outline"
+                  label="NIN"
+                  value="Not provided"
+                  verified={false}
+                  changeLabel="Add"
+                  onChange={() => setStep('nin')}
+                  disabled={isSaving}
+                />
               )}
-            </View>
-          </View>
-        </View>
+            </FormSection>
 
-        <Pressable
-          onPress={handleSubmit}
-          disabled={!canSubmit || isSaving}
-          style={({ pressed }) => [
-            styles.submitButton,
-            (!canSubmit || isSaving) && styles.submitButtonDisabled,
-            pressed && canSubmit && styles.submitButtonPressed,
-          ]}
-        >
-          {isSaving ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.submitButtonText}>Create Client</Text>
-          )}
-        </Pressable>
+            <FormSection icon="person-outline" title="Personal details">
+              <View style={{ gap: 6 }}>
+                <FieldLabel label="Salutation" required />
+                <View style={[styles.pickerShell, !!err('salutation') && styles.pickerShellError]}>
+                  {isLoadingSalutations ? (
+                    <View style={styles.pickerLoading}>
+                      <ActivityIndicator size="small" color={Colors.primary} />
+                      <Text style={styles.pickerLoadingText}>Loading…</Text>
+                    </View>
+                  ) : (
+                    <Picker
+                      selectedValue={salutation}
+                      onValueChange={(v) => setSalutation(String(v))}
+                      enabled={!isSaving}
+                      style={styles.picker}
+                      dropdownIconColor={Colors.textTertiary}
+                    >
+                      <Picker.Item label="Select salutation" value="" color="#94A3B8" />
+                      {salutations.map((s) => (
+                        <Picker.Item key={s.code} label={s.description} value={s.code} />
+                      ))}
+                    </Picker>
+                  )}
+                </View>
+              </View>
 
-        {/* Extra spacing at bottom for better scrolling */}
-        <View style={{ height: 40 }} />
+              <Field
+                label="First name"
+                required
+                icon="person-outline"
+                value={firstName}
+                onChangeText={setFirstName}
+                placeholder="e.g. John"
+                autoCapitalize="words"
+                editable={!isSaving}
+                error={err('firstName')}
+              />
+              <Field
+                label="Other name(s)"
+                required
+                icon="people-outline"
+                value={otherName}
+                onChangeText={setOtherName}
+                placeholder="e.g. Mukasa"
+                autoCapitalize="words"
+                editable={!isSaving}
+                error={err('otherName')}
+              />
+              <OptionChips
+                label="Gender"
+                required
+                value={gender}
+                onChange={setGender}
+                disabled={isSaving}
+                options={[
+                  { value: 'male', label: 'Male', icon: 'male' },
+                  { value: 'female', label: 'Female', icon: 'female' },
+                ]}
+              />
+              <DateField
+                label="Date of birth"
+                required
+                value={dateofBirth}
+                onChange={setDateofBirth}
+                disabled={isSaving}
+                maximumDate={maxDob}
+                minimumDate={new Date(1920, 0, 1)}
+                defaultDate={new Date(1990, 0, 1)}
+                error={err('dateofBirth')}
+              />
+            </FormSection>
+
+            <FormSection icon="location-outline" title="Contact & address">
+              <Field
+                label="Email"
+                optional
+                icon="mail-outline"
+                value={email}
+                onChangeText={setEmail}
+                placeholder="e.g. john@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!isSaving}
+                error={err('email')}
+              />
+              <Field
+                label="Physical address"
+                required
+                icon="home-outline"
+                value={address}
+                onChangeText={setAddress}
+                placeholder="e.g. Plot 12, Kira Road"
+                editable={!isSaving}
+                error={err('address')}
+              />
+              <Field
+                label="City / town"
+                required
+                icon="business-outline"
+                value={city}
+                onChangeText={setCity}
+                placeholder="e.g. Kampala"
+                autoCapitalize="words"
+                editable={!isSaving}
+                error={err('city')}
+              />
+            </FormSection>
+
+            <FormSection
+              icon="images-outline"
+              title="Photos & documents"
+            >
+              <View style={styles.photoRow}>
+                <ImageTile
+                  label="Customer photo"
+                  uri={images.customer}
+                  round
+                  busy={pickingSlot === 'customer'}
+                  disabled={isSaving}
+                  onPick={() => setSourceSheetFor('customer')}
+                  onRemove={() => setImages((p) => ({ ...p, customer: null }))}
+                />
+              </View>
+              <View style={styles.idRow}>
+                <ImageTile
+                  label="ID front"
+                  uri={images.front}
+                  busy={pickingSlot === 'front'}
+                  disabled={isSaving}
+                  onPick={() => setSourceSheetFor('front')}
+                  onRemove={() => setImages((p) => ({ ...p, front: null }))}
+                />
+                <ImageTile
+                  label="ID back"
+                  uri={images.back}
+                  busy={pickingSlot === 'back'}
+                  disabled={isSaving}
+                  onPick={() => setSourceSheetFor('back')}
+                  onRemove={() => setImages((p) => ({ ...p, back: null }))}
+                />
+              </View>
+            </FormSection>
+
+            <ActionButton
+              label="Create client"
+              icon="arrow-forward"
+              onPress={handleSubmit}
+              loading={isSaving}
+              loadingLabel={savingLabel || 'Saving…'}
+              disabled={!agentId}
+            />
+          </>
+        ) : null}
       </KeyboardAwareForm>
 
-      {/* Image Source Selection Modal */}
+      {/* Image source bottom sheet */}
       <Modal
-        visible={showImageSourceModal}
+        visible={sourceSheetFor !== null}
         transparent
         animationType="slide"
-        onRequestClose={() => {
-          setShowImageSourceModal(false);
-          setPendingImageType(null);
-        }}
+        onRequestClose={() => setSourceSheetFor(null)}
       >
-        <Pressable
-          style={styles.modalOverlay}
-          onPress={() => {
-            setShowImageSourceModal(false);
-            setPendingImageType(null);
-          }}
-        >
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Select Image Source</Text>
-            <Text style={styles.modalSubtitle}>Choose how you want to add the image</Text>
-            
-            <View style={styles.modalOptions}>
+        <Pressable style={styles.sheetOverlay} onPress={() => setSourceSheetFor(null)}>
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.sheetTitle}>Add image</Text>
+            {(
+              [
+                { source: 'camera', icon: 'camera-outline', title: 'Take photo', sub: 'Use the camera' },
+                { source: 'gallery', icon: 'images-outline', title: 'Choose from gallery', sub: 'Pick an existing photo' },
+              ] as const
+            ).map((opt) => (
               <Pressable
-                style={styles.modalOption}
-                onPress={() => {
-                  if (pendingImageType) {
-                    pickImageFromSource(pendingImageType, 'camera');
-                  }
-                }}
+                key={opt.source}
+                style={({ pressed }) => [styles.sheetOption, pressed && { opacity: 0.7 }]}
+                onPress={() => sourceSheetFor && pickImage(sourceSheetFor, opt.source)}
               >
-                <View style={styles.modalOptionIcon}>
-                  <Ionicons name="camera" size={32} color={Colors.primary} />
+                <View style={styles.sheetOptionIcon}>
+                  <Ionicons name={opt.icon} size={22} color={Colors.primary} />
                 </View>
-                <Text style={styles.modalOptionText}>Take Photo</Text>
-                <Text style={styles.modalOptionSubtext}>Use camera to capture image</Text>
-              </Pressable>
-
-              <Pressable
-                style={styles.modalOption}
-                onPress={() => {
-                  if (pendingImageType) {
-                    pickImageFromSource(pendingImageType, 'gallery');
-                  }
-                }}
-              >
-                <View style={styles.modalOptionIcon}>
-                  <Ionicons name="images" size={32} color={Colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sheetOptionTitle}>{opt.title}</Text>
+                  <Text style={styles.sheetOptionSub}>{opt.sub}</Text>
                 </View>
-                <Text style={styles.modalOptionText}>Choose from Gallery</Text>
-                <Text style={styles.modalOptionSubtext}>Select from your photos</Text>
+                <Ionicons name="chevron-forward" size={18} color={Colors.textTertiary} />
               </Pressable>
-            </View>
-
-            <Pressable
-              style={styles.modalCancelButton}
-              onPress={() => {
-                setShowImageSourceModal(false);
-                setPendingImageType(null);
-              }}
-            >
-              <Text style={styles.modalCancelText}>Cancel</Text>
-            </Pressable>
-          </View>
+            ))}
+            <ActionButton label="Cancel" variant="ghost" onPress={() => setSourceSheetFor(null)} />
+          </Pressable>
         </Pressable>
       </Modal>
     </View>
   );
 }
 
+/* ---------------------------- image tile --------------------------- */
+
+function ImageTile({
+  label,
+  uri,
+  round,
+  busy,
+  disabled,
+  onPick,
+  onRemove,
+}: {
+  label: string;
+  uri: string | null;
+  round?: boolean;
+  busy?: boolean;
+  disabled?: boolean;
+  onPick: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <View style={[styles.tileWrap, round && styles.tileWrapRound]}>
+      <Pressable
+        onPress={onPick}
+        disabled={disabled || busy}
+        style={({ pressed }) => [
+          styles.tile,
+          round && styles.tileRound,
+          !!uri && styles.tileFilled,
+          pressed && { opacity: 0.8 },
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel={uri ? `Replace ${label}` : `Add ${label}`}
+      >
+        {busy ? (
+          <ActivityIndicator color={Colors.primary} />
+        ) : uri ? (
+          <Image source={{ uri }} style={[styles.tileImage, round && styles.tileImageRound]} />
+        ) : (
+          <>
+            <Ionicons name={round ? 'person-add-outline' : 'camera-outline'} size={24} color={Colors.primary} />
+            <Text style={styles.tileAdd}>Add</Text>
+          </>
+        )}
+      </Pressable>
+      {uri && !disabled ? (
+        <Pressable style={styles.tileRemove} onPress={onRemove} hitSlop={8} accessibilityLabel={`Remove ${label}`}>
+          <Ionicons name="close" size={14} color={Colors.textInverse} />
+        </Pressable>
+      ) : null}
+      <Text style={styles.tileLabel}>{label}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 100,
-  },
-  header: {
-    marginBottom: 24,
-  },
-  backButton: {
-    marginBottom: 16,
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    alignItems: 'flex-start',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#0A2351',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: '#4A5568',
-  },
-  formGroup: {
-    marginBottom: 20,
-    gap: 6,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#4A5568',
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#CBD5E0',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    backgroundColor: '#FFFFFF',
-    color: Colors.textPrimary,
-  },
-  helperText: {
-    fontSize: 12,
-    color: '#718096',
-    marginTop: 4,
-  },
-  pickerWrapper: {
-    borderWidth: 1,
-    borderColor: '#CBD5E0',
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-  },
-  picker: {
-    height: 50,
-    color: Colors.textPrimary,
-  },
-  loadingText: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    marginLeft: 8,
-  },
-  submitButton: {
-    marginTop: 8,
-    paddingVertical: 16,
+  divider: { height: 1, backgroundColor: Colors.borderLight },
+
+  matchCard: {
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 18,
+    paddingHorizontal: 12,
     borderRadius: 12,
-    alignItems: 'center',
-    backgroundColor: '#0A2351',
-  },
-  submitButtonDisabled: {
-    backgroundColor: '#94A3B8',
-  },
-  submitButtonPressed: {
-    opacity: 0.85,
-  },
-  submitButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    letterSpacing: 0.3,
-  },
-  genderContainer: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  genderButton: {
-    flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 10,
+    backgroundColor: '#ECFDF5',
     borderWidth: 1,
-    borderColor: '#CBD5E0',
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
+    borderColor: '#A7F3D0',
+  },
+  matchLabel: { fontSize: 12, fontWeight: '600', color: '#047857', textTransform: 'uppercase', letterSpacing: 0.4 },
+  matchName: { fontSize: 22, fontWeight: '700', color: Colors.textPrimary, textAlign: 'center' },
+  kycTable: { borderRadius: 12, borderWidth: 1, borderColor: Colors.borderLight, paddingHorizontal: 14 },
+  kycRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 11, gap: 12 },
+  kycRowBorder: { borderTopWidth: 1, borderTopColor: Colors.borderLight },
+  kycLabel: { fontSize: 14, color: Colors.textTertiary },
+  kycValue: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: Colors.textPrimary, textAlign: 'right' },
+  kycEmpty: { color: Colors.textTertiary, fontWeight: '400' },
+
+  pickerShell: {
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.borderLight,
+    backgroundColor: '#FBFCFE',
+    overflow: 'hidden',
     justifyContent: 'center',
+    minHeight: 50,
   },
-  genderButtonActive: {
-    backgroundColor: '#0A2351',
-    borderColor: '#0A2351',
-  },
-  genderButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#4A5568',
-  },
-  genderButtonTextActive: {
-    color: '#FFFFFF',
-  },
-  datePickerButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderColor: '#CBD5E0',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
-    gap: 8,
-  },
-  datePickerButtonPressed: {
-    opacity: 0.7,
-  },
-  datePickerButtonDisabled: {
-    opacity: 0.5,
-    backgroundColor: '#F7FAFC',
-  },
-  datePickerText: {
-    flex: 1,
-    fontSize: 16,
-    color: '#0A2351',
-  },
-  datePickerPlaceholder: {
-    color: '#94A3B8',
-  },
-  datePickerModal: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'flex-end',
-  },
-  datePickerModalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingBottom: 40,
-  },
-  datePickerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-  },
-  datePickerCancelButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  datePickerCancelText: {
-    fontSize: 16,
-    color: '#4A5568',
-    fontWeight: '500',
-  },
-  datePickerTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#0A2351',
-  },
-  datePickerDoneButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  datePickerDoneText: {
-    fontSize: 16,
-    color: '#0A2351',
-    fontWeight: '600',
-  },
-  datePicker: {
-    width: '100%',
-    height: 200,
-  },
-  imageUploadContainer: {
-    gap: 16,
-  },
-  imageUploadItem: {
-    gap: 8,
-  },
-  imageUploadLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#4A5568',
-  },
-  imageUploadButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    borderWidth: 2,
-    borderColor: '#CBD5E0',
+  pickerShellError: { borderColor: Colors.error },
+  picker: { color: Colors.textPrimary, ...(Platform.OS === 'android' ? { height: 50 } : {}) },
+  pickerLoading: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  pickerLoadingText: { fontSize: 14, color: Colors.textSecondary },
+
+  photoRow: { alignItems: 'center' },
+  idRow: { flexDirection: 'row', gap: 12 },
+  tileWrap: { flex: 1, gap: 6, alignItems: 'center' },
+  tileWrapRound: { flex: 0 },
+  tile: {
+    alignSelf: 'stretch',
+    aspectRatio: 4 / 3,
+    borderRadius: 12,
+    borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderRadius: 10,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    backgroundColor: '#F7FAFC',
-  },
-  imageUploadButtonDisabled: {
-    opacity: 0.5,
-  },
-  imageUploadButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.primary,
-  },
-  imagePreviewContainer: {
-    position: 'relative',
-    borderRadius: 10,
+    borderColor: Colors.border,
+    backgroundColor: '#F8FAFD',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#CBD5E0',
   },
-  imagePreview: {
-    width: '100%',
-    maxWidth: 400,
-    height: 200,
-    resizeMode: 'cover',
-  },
-  customerPhotoContainer: {
-    position: 'relative',
-    alignSelf: 'center',
-    marginVertical: 8,
-  },
-  customerPhotoPreview: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: Colors.surface,
-    borderWidth: 3,
-    borderColor: Colors.primary,
-  },
-  removeImageButton: {
+  tileRound: { width: 104, height: 104, aspectRatio: undefined, borderRadius: 52, alignSelf: 'center' },
+  tileFilled: { borderStyle: 'solid', borderColor: Colors.primary },
+  tileImage: { width: '100%', height: '100%' },
+  tileImageRound: { borderRadius: 52 },
+  tileAdd: { fontSize: 13, fontWeight: '600', color: Colors.primary },
+  tileLabel: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
+  tileRemove: {
     position: 'absolute',
-    top: -4,
-    right: -4,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    top: -6,
+    right: -6,
+    width: 24,
+    height: 24,
     borderRadius: 12,
-    padding: 2,
+    backgroundColor: Colors.error,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 2,
-    borderColor: Colors.error,
+    borderColor: Colors.surface,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingTop: 24,
-    paddingBottom: 32,
+
+  sheetOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: Colors.overlay },
+  sheet: {
+    backgroundColor: Colors.surface,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 28,
+    gap: 10,
   },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#0A2351',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  modalSubtitle: {
-    fontSize: 14,
-    color: '#718096',
-    marginBottom: 24,
-    textAlign: 'center',
-  },
-  modalOptions: {
-    gap: 16,
-    marginBottom: 20,
-  },
-  modalOption: {
+  sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: Colors.borderLight, marginBottom: 6 },
+  sheetTitle: { fontSize: 18, fontWeight: '700', color: Colors.primary, marginBottom: 4 },
+  sheetOption: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
+    gap: 14,
+    padding: 14,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#CBD5E0',
-    backgroundColor: '#FFFFFF',
-    gap: 16,
+    borderColor: Colors.borderLight,
   },
-  modalOptionIcon: {
-    width: 56,
-    height: 56,
+  sheetOptionIcon: {
+    width: 44,
+    height: 44,
     borderRadius: 12,
-    backgroundColor: '#F0F4F8',
+    backgroundColor: '#E6EBF4',
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
   },
-  modalOptionText: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#0A2351',
-    marginBottom: 4,
-  },
-  modalOptionSubtext: {
-    fontSize: 12,
-    color: '#718096',
-  },
-  modalCancelButton: {
-    marginTop: 8,
-    paddingVertical: 16,
-    borderRadius: 12,
-    backgroundColor: '#F7FAFC',
-    alignItems: 'center',
-  },
-  modalCancelText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#4A5568',
-  },
+  sheetOptionTitle: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
+  sheetOptionSub: { fontSize: 12, color: Colors.textTertiary, marginTop: 2 },
 });

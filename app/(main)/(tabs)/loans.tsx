@@ -1,25 +1,114 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { FlatList, ListRenderItem, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
+import { SearchBar, SegmentedControl, StateView } from '@/components/ui';
 import { Colors } from '@/constants/colors';
-import { useClientsStore } from '@/store/clientsStore';
 import { useLoansStore } from '@/store/loansStore';
 import { useSessionStore } from '@/store/sessionStore';
 import { Loan } from '@/types';
 import { formatCurrency } from '@/utils/format';
 
 type TabType = 'all' | 'my';
+
+const openLoan = (loan: Loan) => {
+  const loanIdentifier = loan.id || loan.loanId || '';
+  if (loanIdentifier) {
+    router.push({ pathname: '/(main)/loans/[id]', params: { id: loanIdentifier } });
+  }
+};
+
+const startRepayment = (item: any) => {
+  router.push({
+    pathname: '/(main)/payments/record-loan-repayment',
+    params: {
+      loanNo: item.loanNo,
+      customerName: item.customerName || '',
+      loanProduct: item.loanProductName || '',
+      loanAmount: String(item.loanAmount || ''),
+      balance: String(item.balance || ''),
+      phoneNo: item.phoneNo || item.phoneNumber || item.customerPhoneNo || '',
+      customerNo: item.customerNo || '',
+    },
+  });
+};
+
+const dateFormatter = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+const LoanRow = memo(function LoanRow({ item }: { item: Loan }) {
+    const loan = item as any;
+    const balance = Number(loan.balance) || 0;
+    const hasBalance = balance > 0;
+    const endDate = loan.endDate ? new Date(loan.endDate) : null;
+    const validEnd = endDate && !isNaN(endDate.getTime()) && endDate.getFullYear() > 1900 ? endDate : null;
+    const isOverdue = hasBalance && validEnd !== null && validEnd.getTime() < Date.now();
+    const status = !hasBalance ? 'Cleared' : isOverdue ? 'Overdue' : 'Active';
+    const statusStyle = !hasBalance ? styles.statusCleared : isOverdue ? styles.statusOverdue : styles.statusActive;
+    const statusTextStyle = !hasBalance
+      ? styles.statusClearedText
+      : isOverdue
+        ? styles.statusOverdueText
+        : styles.statusActiveText;
+
+    return (
+      <View style={styles.loanCard}>
+        <Pressable
+          style={({ pressed }) => [styles.loanBody, pressed && styles.loanBodyPressed]}
+          onPress={() => openLoan(item)}
+        >
+          <View style={styles.loanTop}>
+            <View style={styles.loanIcon}>
+              <Ionicons name="briefcase-outline" size={18} color={Colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.customerName} numberOfLines={1}>
+                {loan.customerName || 'Unknown customer'}
+              </Text>
+              <Text style={styles.loanProduct} numberOfLines={1}>
+                {loan.loanProductName || 'Loan'} · {loan.loanNo || '—'}
+              </Text>
+            </View>
+            <View style={[styles.statusPill, statusStyle]}>
+              <Text style={[styles.statusText, statusTextStyle]}>{status}</Text>
+            </View>
+          </View>
+
+          <View style={styles.loanStats}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.statLabel}>Outstanding</Text>
+              <Text style={[styles.statValue, hasBalance && styles.statValueStrong]}>
+                {formatCurrency(balance, 'UGX', 0)}
+              </Text>
+            </View>
+            {validEnd ? (
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={styles.statLabel}>Ends</Text>
+                <Text style={[styles.statValue, isOverdue && { color: Colors.error }]}>
+                  {dateFormatter.format(validEnd)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+
+        {hasBalance ? (
+          <Pressable
+            style={({ pressed }) => [styles.repayButton, pressed && styles.loanBodyPressed]}
+            onPress={() => startRepayment(loan)}
+          >
+            <Ionicons name="cash-outline" size={17} color={Colors.secondary} />
+            <Text style={styles.repayButtonText}>Record repayment</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+});
+
+const renderLoan: ListRenderItem<Loan> = ({ item }) => <LoanRow item={item} />;
+// Include index to ensure uniqueness even if identifiers repeat
+const loanKey = (item: Loan, index: number) =>
+  `${(item as any).loanNo || item.loanId || item.id || 'loan'}-${index}`;
 
 export default function LoansScreen() {
   const agent = useSessionStore((state) => state.agent);
@@ -32,7 +121,6 @@ export default function LoansScreen() {
   const error = useLoansStore((state) => state.error);
   const fetchLoans = useLoansStore((state) => state.fetchLoans);
   const fetchAllLoans = useLoansStore((state) => state.fetchAllLoans);
-  const clients = useClientsStore((state) => state.clients);
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
@@ -46,19 +134,20 @@ export default function LoansScreen() {
   const currentLoans = activeTab === 'all' ? allLoans : loans;
   const currentLoading = activeTab === 'all' ? isLoadingAll : isLoading;
 
+  // Keep typing responsive: filter against a deferred copy of the query.
+  const deferredQuery = useDeferredValue(searchQuery);
+
   const filteredLoans = useMemo(() => {
-    if (!searchQuery.trim()) {
+    const query = deferredQuery.trim().toLowerCase();
+    if (!query) {
       return currentLoans;
     }
-    const query = searchQuery.toLowerCase();
-    return currentLoans.filter(
-      (loan) =>
-        loan.loanProduct?.toLowerCase().includes(query) ||
-        loan.customerName?.toLowerCase().includes(query) ||
-        loan.customerNo?.toLowerCase().includes(query) ||
-        loan.loanId?.toLowerCase().includes(query)
+    return currentLoans.filter((loan: any) =>
+      [loan.loanProductName, loan.loanProduct, loan.customerName, loan.customerNo, loan.loanNo, loan.loanId].some(
+        (field) => typeof field === 'string' && field.toLowerCase().includes(query),
+      ),
     );
-  }, [currentLoans, searchQuery]);
+  }, [currentLoans, deferredQuery]);
 
   const handleRefresh = useCallback(() => {
     if (activeTab === 'my' && agentId) {
@@ -68,182 +157,82 @@ export default function LoansScreen() {
     }
   }, [agentId, activeTab, fetchLoans, fetchAllLoans]);
 
-  const handleLoanPress = (loan: Loan) => {
-    // Navigate to loan details screen
-    const loanIdentifier = loan.id || loan.loanId || '';
-    if (loanIdentifier) {
-      router.push({
-        pathname: '/(main)/loans/[id]',
-        params: {
-          id: loanIdentifier,
-        },
-      });
-    }
-  };
+  const totalOutstanding = useMemo(
+    () => filteredLoans.reduce((sum, loan: any) => sum + (Number(loan.balance ?? loan.outstandingBalance) || 0), 0),
+    [filteredLoans],
+  );
 
-  const getTotalOutstanding = () => {
-    return filteredLoans.reduce((sum, loan) => sum + (loan.outstandingBalance || 0), 0);
-  };
-
-  return (
-    <View style={styles.container}>
-      {/* Tab Switcher */}
-      <View style={styles.tabContainer}>
-        <Pressable
-          style={[styles.tab, activeTab === 'all' && styles.tabActive]}
-          onPress={() => setActiveTab('all')}
-        >
-          <Text style={[styles.tabText, activeTab === 'all' && styles.tabTextActive]}>
-            All Loans
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.tab, activeTab === 'my' && styles.tabActive]}
-          onPress={() => setActiveTab('my')}
-        >
-          <Text style={[styles.tabText, activeTab === 'my' && styles.tabTextActive]}>
-            My Loans
-          </Text>
-        </Pressable>
-      </View>
+  const header = (
+    <View style={styles.headerBlock}>
+      <SegmentedControl
+        value={activeTab}
+        onChange={setActiveTab}
+        options={[
+          { value: 'my', label: 'My loans' },
+          { value: 'all', label: 'All loans' },
+        ]}
+      />
 
       <View style={styles.summaryCard}>
-        <View style={styles.summaryRow}>
-          <View style={styles.summaryItem}>
-            <Text style={styles.summaryLabel}>Outstanding</Text>
-            <Text style={[styles.summaryValue, styles.outstandingValue]}>
-              {formatCurrency(getTotalOutstanding(), 'UGX', 0)}
-            </Text>
-          </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.summaryLabel}>Total outstanding</Text>
+          <Text style={styles.summaryValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+            {formatCurrency(totalOutstanding, 'UGX', 0)}
+          </Text>
+        </View>
+        <View style={styles.summaryCount}>
+          <Text style={styles.summaryCountValue}>{filteredLoans.length}</Text>
+          <Text style={styles.summaryCountLabel}>{filteredLoans.length === 1 ? 'loan' : 'loans'}</Text>
         </View>
       </View>
 
-      <View style={styles.searchContainer}>
-        <Ionicons name="search" size={20} color={Colors.textTertiary} style={styles.searchIcon} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search loans by product, customer, or loan ID..."
-          placeholderTextColor={Colors.textTertiary}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
-        {searchQuery.length > 0 && (
-          <Pressable onPress={() => setSearchQuery('')} style={styles.clearButton}>
-            <Ionicons name="close-circle" size={20} color={Colors.textTertiary} />
-          </Pressable>
-        )}
-      </View>
+      <SearchBar value={searchQuery} onChangeText={setSearchQuery} placeholder="Search product, customer or loan no." />
+    </View>
+  );
 
+  return (
+    <View style={styles.container}>
       <FlatList
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         data={filteredLoans}
-        keyExtractor={(item, index) => {
-          const loanNo = (item as any).loanNo;
-          const loanId = item.loanId;
-          const id = item.id;
-          // Always include index to ensure uniqueness even if loanNo/loanId/id are duplicate
-          return `${loanNo || loanId || id || 'loan'}-${index}`;
-        }}
+        keyExtractor={loanKey}
+        renderItem={renderLoan}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
+        ListHeaderComponent={header}
         contentContainerStyle={styles.listContent}
         refreshControl={
-          <RefreshControl refreshing={currentLoading} onRefresh={handleRefresh} tintColor={Colors.primary} />
+          <RefreshControl refreshing={currentLoading && currentLoans.length > 0} onRefresh={handleRefresh} tintColor={Colors.primary} />
         }
         ListEmptyComponent={
-          <View style={styles.emptyState}>
-            {currentLoading ? (
-              <ActivityIndicator size="large" color={Colors.primary} />
-            ) : error ? (
-              <>
-                <Ionicons name="alert-circle-outline" size={64} color={Colors.error} />
-                <Text style={styles.emptyTitle}>Error loading loans</Text>
-                <Text style={styles.emptySubtitle}>{error}</Text>
-                <Pressable style={styles.retryButton} onPress={handleRefresh}>
-                  <Text style={styles.retryButtonText}>Retry</Text>
-                </Pressable>
-              </>
-            ) : (
-              <>
-                <Ionicons name="document-text-outline" size={64} color={Colors.textTertiary} />
-                <Text style={styles.emptyTitle}>No loans found</Text>
-                <Text style={styles.emptySubtitle}>
-                  {searchQuery
-                    ? 'No loans match your search criteria.'
-                    : activeTab === 'all'
+          currentLoading ? (
+            <StateView loading message="Loading loans…" />
+          ) : error ? (
+            <StateView
+              tone="error"
+              icon="cloud-offline-outline"
+              title="Couldn't load loans"
+              message={error}
+              action={{ label: 'Try again', onPress: handleRefresh }}
+            />
+          ) : (
+            <StateView
+              icon={searchQuery ? 'search-outline' : 'briefcase-outline'}
+              title={searchQuery ? 'No matches' : 'No loans yet'}
+              message={
+                searchQuery
+                  ? `No loans match "${searchQuery}".`
+                  : activeTab === 'all'
                     ? 'No loans found in the system.'
-                    : "You don't have any loans yet."}
-                </Text>
-              </>
-            )}
-          </View>
+                    : "You don't have any loans yet."
+              }
+            />
+          )
         }
-        renderItem={({ item }) => (
-          <View style={styles.loanCardContainer}>
-            <Pressable
-              style={({ pressed }) => [
-                styles.loanCard,
-                pressed && styles.loanCardPressed,
-              ]}
-              onPress={() => handleLoanPress(item)}
-            >
-              <View style={styles.loanHeader}>
-                <View style={styles.loanInfo}>
-                  <Text style={styles.loanProduct}>{(item as any).loanProductName}</Text>
-                  <Text style={styles.customerName}>{(item as any).customerName}</Text>
-                  <Text style={styles.loanId}>Loan No: {(item as any).loanNo}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={20} color={Colors.textTertiary} />
-              </View>
-
-              <View style={styles.loanDetails}>
-                <View style={styles.loanDetailRow}>
-                  <Text style={styles.loanLabel}>Outstanding Balance</Text>
-                  <Text style={[styles.loanValue, styles.outstandingBalance]}>
-                    {formatCurrency(Number((item as any).balance) || 0, 'UGX', 0)}
-                  </Text>
-                </View>
-                {(item as any).endDate && (
-                  <View style={styles.loanDetailRow}>
-                    <Text style={styles.loanLabel}>End Date</Text>
-                    <Text style={styles.loanValue}>
-                      {new Date((item as any).endDate).toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric',
-                      })}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            </Pressable>
-            {(() => {
-              const balance = (item as any).balance;
-              const hasBalance = balance != null && Number(balance) > 0;
-              return hasBalance ? (
-                <Pressable
-                  style={styles.createRepaymentButton}
-                  onPress={() => {
-                    router.push({
-                      pathname: '/(main)/payments/record-loan-repayment',
-                      params: {
-                        loanNo: (item as any).loanNo,
-                        customerName: (item as any).customerName || '',
-                        loanProduct: (item as any).loanProductName || '',
-                        loanAmount: String((item as any).loanAmount || ''),
-                        balance: String((item as any).balance || ''),
-                        phoneNo: (item as any).phoneNo || (item as any).phoneNumber || (item as any).customerPhoneNo || '',
-                        customerNo: (item as any).customerNo || '',
-                      },
-                    });
-                  }}
-                >
-                  <Ionicons name="cash-outline" size={18} color={Colors.primary} />
-                  <Text style={styles.createRepaymentButtonText}>Create Loan Repayment</Text>
-                </Pressable>
-              ) : null;
-            })()}
-          </View>
-        )}
       />
     </View>
   );
@@ -254,228 +243,140 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
-  tabContainer: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 12,
-    marginBottom: 8,
-    backgroundColor: Colors.surface,
-    borderRadius: 10,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
-  },
-  tab: {
-    flex: 1,
-    paddingVertical: 10,
+  listContent: {
     paddingHorizontal: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingBottom: 32,
+    gap: 10,
+    flexGrow: 1,
   },
-  tabActive: {
-    backgroundColor: Colors.primary,
-  },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  tabTextActive: {
-    color: Colors.textInverse,
+  headerBlock: {
+    gap: 12,
+    paddingTop: 4,
+    paddingBottom: 4,
   },
   summaryCard: {
-    margin: 16,
-    marginBottom: 12,
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
-    shadowColor: Colors.shadow,
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
-  summaryItem: {
-    alignItems: 'center',
-    gap: 4,
-  },
-  summaryDivider: {
-    width: 1,
-    backgroundColor: Colors.borderLight,
-  },
-  summaryLabel: {
-    fontSize: 12,
-    color: Colors.textTertiary,
-    textTransform: 'uppercase',
-  },
-  summaryValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  outstandingValue: {
-    color: Colors.error,
-  },
-  searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 16,
-    marginBottom: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: Colors.textPrimary,
-    padding: 0,
-  },
-  clearButton: {
-    marginLeft: 8,
-    padding: 4,
-  },
-  listContent: {
-    padding: 16,
-    paddingBottom: 80,
-    gap: 12,
-  },
-  emptyState: {
-    marginTop: 80,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    paddingHorizontal: 24,
-  },
-  retryButton: {
-    marginTop: 16,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 8,
+    gap: 16,
+    padding: 18,
+    borderRadius: 18,
     backgroundColor: Colors.primary,
   },
-  retryButtonText: {
-    color: Colors.textInverse,
-    fontSize: 14,
-    fontWeight: '600',
+  summaryLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: 'rgba(255,255,255,0.7)',
   },
-  loanCardContainer: {
-    marginBottom: 12,
-    borderRadius: 12,
+  summaryValue: {
+    marginTop: 4,
+    fontSize: 26,
+    fontWeight: '800',
+    color: Colors.textInverse,
+    letterSpacing: -0.6,
+  },
+  summaryCount: {
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  summaryCountValue: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: Colors.textInverse,
+  },
+  summaryCountLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.7)',
+  },
+  loanCard: {
+    borderRadius: 16,
     backgroundColor: Colors.surface,
-    shadowColor: Colors.shadow,
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
     borderWidth: 1,
     borderColor: Colors.borderLight,
     overflow: 'hidden',
   },
-  loanCard: {
-    padding: 16,
+  loanBody: {
+    padding: 14,
+    gap: 14,
   },
-  loanCardPressed: {
-    opacity: 0.7,
-    backgroundColor: Colors.borderLight,
+  loanBodyPressed: {
+    backgroundColor: '#F4F7FB',
   },
-  loanHeader: {
+  loanTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    gap: 12,
   },
-  loanInfo: {
-    flex: 1,
-  },
-  loanProduct: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.primary,
-    marginBottom: 4,
+  loanIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#E6EBF4',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   customerName: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
-    color: Colors.textSecondary,
-    marginBottom: 2,
+    color: Colors.textPrimary,
   },
-  loanId: {
+  loanProduct: {
+    marginTop: 2,
+    fontSize: 13,
+    color: Colors.textTertiary,
+  },
+  statusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  statusActive: { backgroundColor: Colors.infoLight },
+  statusActiveText: { color: Colors.secondary },
+  statusOverdue: { backgroundColor: Colors.errorLight },
+  statusOverdueText: { color: '#B91C1C' },
+  statusCleared: { backgroundColor: Colors.successLight },
+  statusClearedText: { color: '#047857' },
+  loanStats: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+  },
+  statLabel: {
     fontSize: 12,
     color: Colors.textTertiary,
   },
-  loanDetails: {
-    gap: 8,
-  },
-  loanDetailRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  loanLabel: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-  },
-  loanValue: {
+  statValue: {
+    marginTop: 2,
     fontSize: 14,
     fontWeight: '600',
     color: Colors.textPrimary,
   },
-  outstandingBalance: {
-    color: Colors.error,
+  statValueStrong: {
+    fontSize: 17,
+    fontWeight: '700',
   },
-  statusBadge: {
-    alignSelf: 'flex-start',
-    marginTop: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: Colors.infoLight,
-  },
-  statusText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.primary,
-    textTransform: 'uppercase',
-  },
-  createRepaymentButton: {
+  repayButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 12,
-    paddingHorizontal: 16,
-    backgroundColor: Colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: Colors.borderLight,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.border,
+    backgroundColor: '#F8FAFD',
   },
-  createRepaymentButtonText: {
+  repayButtonText: {
     fontSize: 14,
     fontWeight: '600',
-    color: Colors.primary,
+    color: Colors.secondary,
   },
 });
-
-

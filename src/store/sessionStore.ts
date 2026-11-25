@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist, StateStorage } from 'zustand/middleware';
 
 import { login } from '@/services/auth';
+import { useProfileStore } from '@/store/profileStore';
 import { Agent } from '@/types';
 
 type SessionStatus = 'loading' | 'authenticated' | 'unauthenticated';
@@ -51,6 +52,7 @@ export const useSessionStore = create<SessionState>()(
         }
       },
       signOut: async () => {
+        useProfileStore.getState().reset();
         set({
           agent: null,
           token: null,

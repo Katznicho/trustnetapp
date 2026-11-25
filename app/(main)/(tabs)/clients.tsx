@@ -1,13 +1,57 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { FlatList, ListRenderItem, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
+import { getInitials, SearchBar, SegmentedControl, StateView } from '@/components/ui';
 import { Colors } from '@/constants/colors';
 import { useClientsStore } from '@/store/clientsStore';
 import { useSessionStore } from '@/store/sessionStore';
+import { Client } from '@/types';
 
 type TabType = 'all' | 'my';
+
+// Fixed row geometry lets FlatList skip measuring rows (getItemLayout).
+const ROW_HEIGHT = 68;
+const ROW_GAP = 8;
+const ITEM_HEIGHT = ROW_HEIGHT + ROW_GAP;
+
+const openClient = (id: string) => router.push(`/(main)/clients/${id}`);
+
+const ClientRow = memo(function ClientRow({ item }: { item: Client }) {
+  const meta = [item.phoneNumber, item.customerNo].filter(Boolean).join('  ·  ');
+  return (
+    <View style={styles.itemWrapper}>
+      <Pressable
+        style={({ pressed }) => [styles.clientItem, pressed && styles.clientItemPressed]}
+        onPress={() => openClient(item.id)}
+      >
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>{getInitials(item.name)}</Text>
+        </View>
+        <View style={styles.clientInfo}>
+          <Text style={styles.clientName} numberOfLines={1}>
+            {item.name}
+          </Text>
+          {meta ? (
+            <Text style={styles.metaText} numberOfLines={1}>
+              {meta}
+            </Text>
+          ) : null}
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={Colors.borderDark} />
+      </Pressable>
+    </View>
+  );
+});
+
+const renderClient: ListRenderItem<Client> = ({ item }) => <ClientRow item={item} />;
+const keyExtractor = (client: Client, index: number) => `${client.id}-${index}`;
+const getItemLayout = (_: ArrayLike<Client> | null | undefined, index: number) => ({
+  length: ITEM_HEIGHT,
+  offset: ITEM_HEIGHT * index,
+  index,
+});
 
 export default function ClientsScreen() {
   const agent = useSessionStore((state) => state.agent);
@@ -30,28 +74,25 @@ export default function ClientsScreen() {
     }
   }, [agentId, activeTab, fetchClients, fetchAllClients]);
 
-  // Console log All Customers data
-  useEffect(() => {
-    if (activeTab === 'all') {
-    }
-  }, [activeTab, allClients, isLoadingAll]);
-
   const currentClients = activeTab === 'all' ? allClients : clients;
   const currentLoading = activeTab === 'all' ? isLoadingAll : isLoading;
 
+  // Keep typing responsive: filter against a deferred copy of the query.
+  const deferredQuery = useDeferredValue(searchQuery);
+
   const filteredClients = useMemo(() => {
-    if (!searchQuery.trim()) {
+    const query = deferredQuery.trim().toLowerCase();
+    if (!query) {
       return currentClients;
     }
-    const query = searchQuery.toLowerCase();
     return currentClients.filter(
       (client) =>
-        client.name.toLowerCase().includes(query) ||
-        client.phoneNumber.includes(query) ||
+        client.name?.toLowerCase().includes(query) ||
+        client.phoneNumber?.includes(query) ||
         (client.email && client.email.toLowerCase().includes(query)) ||
         (client.customerNo && client.customerNo.toLowerCase().includes(query))
     );
-  }, [currentClients, searchQuery]);
+  }, [currentClients, deferredQuery]);
 
   const handleRefresh = useCallback(() => {
     if (activeTab === 'my' && agentId) {
@@ -67,98 +108,77 @@ export default function ClientsScreen() {
 
   return (
     <View style={styles.container}>
-      <Pressable style={styles.addButton} onPress={handleAddClient}>
-        <Text style={styles.addButtonText}>+ Add new client</Text>
-      </Pressable>
-
-      {/* Tab Switcher */}
-      <View style={styles.tabContainer}>
-        <Pressable
-          style={[styles.tab, activeTab === 'all' && styles.tabActive]}
-          onPress={() => setActiveTab('all')}
-        >
-          <Text style={[styles.tabText, activeTab === 'all' && styles.tabTextActive]}>
-            All Customers
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.tab, activeTab === 'my' && styles.tabActive]}
-          onPress={() => setActiveTab('my')}
-        >
-          <Text style={[styles.tabText, activeTab === 'my' && styles.tabTextActive]}>
-            My Customers
-          </Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.searchContainer}>
-        <Ionicons name="search" size={20} color={Colors.textTertiary} style={styles.searchIcon} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search clients by name, phone, or email..."
-          placeholderTextColor={Colors.textTertiary}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
-        {searchQuery.length > 0 && (
-          <Pressable onPress={() => setSearchQuery('')} style={styles.clearButton}>
-            <Ionicons name="close-circle" size={20} color={Colors.textTertiary} />
+      <View style={styles.toolbar}>
+        <View style={styles.toolbarRow}>
+          <SegmentedControl
+            style={{ flex: 1 }}
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { value: 'my', label: 'My clients', count: clients.length || undefined },
+              { value: 'all', label: 'All clients', count: allClients.length || undefined },
+            ]}
+          />
+          <Pressable
+            onPress={handleAddClient}
+            style={({ pressed }) => [styles.addButton, pressed && { opacity: 0.85 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Add new client"
+          >
+            <Ionicons name="person-add" size={18} color={Colors.textInverse} />
           </Pressable>
-        )}
+        </View>
+        <SearchBar value={searchQuery} onChangeText={setSearchQuery} placeholder="Search name, phone or customer no." />
+        {filteredClients.length > 0 ? (
+          <Text style={styles.listHeader}>
+            {filteredClients.length} {filteredClients.length === 1 ? 'client' : 'clients'}
+            {deferredQuery ? ' found' : ''}
+          </Text>
+        ) : null}
       </View>
 
       <FlatList
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         data={filteredClients}
-        keyExtractor={(client) => client.id}
+        keyExtractor={keyExtractor}
+        renderItem={renderClient}
+        getItemLayout={getItemLayout}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        updateCellsBatchingPeriod={50}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={styles.listContent}
         refreshControl={
-          <RefreshControl refreshing={currentLoading} onRefresh={handleRefresh} tintColor={Colors.primary} />
+          <RefreshControl refreshing={currentLoading && currentClients.length > 0} onRefresh={handleRefresh} tintColor={Colors.primary} />
         }
         ListEmptyComponent={
-          <View style={styles.emptyState}>
-            {currentLoading ? (
-              <ActivityIndicator size="large" color={Colors.primary} />
-            ) : error ? (
-              <>
-                <Ionicons name="alert-circle-outline" size={64} color={Colors.error} />
-                <Text style={styles.emptyTitle}>Error loading clients</Text>
-                <Text style={styles.emptySubtitle}>{error}</Text>
-                <Pressable style={styles.retryButton} onPress={handleRefresh}>
-                  <Text style={styles.retryButtonText}>Retry</Text>
-                </Pressable>
-              </>
-            ) : (
-              <>
-                <Ionicons name="people-outline" size={64} color={Colors.textTertiary} />
-                <Text style={styles.emptyTitle}>No clients found</Text>
-                <Text style={styles.emptySubtitle}>
-                  {searchQuery
-                    ? 'No clients match your search criteria.'
-                    : activeTab === 'all'
-                    ? 'No customers found in the system.'
-                    : 'Start onboarding clients to track commissions and manage repayments.'}
-                </Text>
-              </>
-            )}
-          </View>
+          currentLoading ? (
+            <StateView loading message="Loading clients…" />
+          ) : error ? (
+            <StateView
+              tone="error"
+              icon="cloud-offline-outline"
+              title="Couldn't load clients"
+              message={error}
+              action={{ label: 'Try again', onPress: handleRefresh }}
+            />
+          ) : searchQuery ? (
+            <StateView icon="search-outline" title="No matches" message={`No clients match "${searchQuery}".`} />
+          ) : (
+            <StateView
+              icon="people-outline"
+              title={activeTab === 'all' ? 'No customers yet' : 'No clients yet'}
+              message={
+                activeTab === 'all'
+                  ? 'No customers found in the system.'
+                  : 'Onboard your first client to start tracking loans and repayments.'
+              }
+              action={activeTab === 'my' ? { label: 'Add client', onPress: handleAddClient } : undefined}
+            />
+          )
         }
-        renderItem={({ item }) => (
-          <Pressable
-            style={({ pressed }) => [
-              styles.clientItem,
-              pressed && styles.clientItemPressed,
-            ]}
-            onPress={() => router.push(`/(main)/clients/${item.id}`)}
-          >
-            <View style={styles.clientInfo}>
-              <Text style={styles.clientName}>{item.name}</Text>
-              <Text style={styles.clientPhone}>{item.phoneNumber}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={20} color={Colors.textTertiary} style={styles.chevron} />
-          </Pressable>
-        )}
       />
     </View>
   );
@@ -169,141 +189,81 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
-  tabContainer: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 8,
-    marginBottom: 8,
-    backgroundColor: Colors.surface,
-    borderRadius: 10,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: Colors.borderLight,
-  },
-  tab: {
-    flex: 1,
-    paddingVertical: 10,
+  toolbar: {
     paddingHorizontal: 16,
-    borderRadius: 8,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 10,
+  },
+  toolbarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  addButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: Colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabActive: {
-    backgroundColor: Colors.primary,
-  },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-  },
-  tabTextActive: {
-    color: Colors.textInverse,
-  },
-  addButton: {
-    margin: 16,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderRadius: 12,
-    backgroundColor: Colors.primary,
-  },
-  addButtonText: {
-    color: Colors.textInverse,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 16,
-    marginBottom: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: Colors.textPrimary,
-    padding: 0,
-  },
-  clearButton: {
-    marginLeft: 8,
-    padding: 4,
-  },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 80,
-    gap: 12,
+    paddingBottom: 32,
+    flexGrow: 1,
   },
-  emptyState: {
-    marginTop: 80,
-    alignItems: 'center',
-    gap: 8,
+  itemWrapper: {
+    height: ITEM_HEIGHT,
+    paddingBottom: ROW_GAP,
   },
-  emptyTitle: {
-    fontSize: 18,
+  listHeader: {
+    fontSize: 12,
     fontWeight: '700',
-    color: Colors.primary,
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    paddingHorizontal: 24,
+    color: Colors.textTertiary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginTop: 2,
+    marginLeft: 4,
   },
   clientItem: {
+    flex: 1,
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
+    gap: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
     backgroundColor: Colors.surface,
-    shadowColor: Colors.shadow,
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
     borderWidth: 1,
     borderColor: Colors.borderLight,
   },
   clientItemPressed: {
-    opacity: 0.7,
-    backgroundColor: Colors.borderLight,
+    backgroundColor: '#F4F7FB',
+  },
+  avatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#E6EBF4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: Colors.primary,
+    fontWeight: '700',
+    fontSize: 15,
   },
   clientInfo: {
     flex: 1,
-  },
-  chevron: {
-    marginLeft: 8,
+    gap: 4,
   },
   clientName: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '600',
-    color: Colors.primary,
+    color: Colors.textPrimary,
   },
-  clientPhone: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    marginTop: 4,
-  },
-  retryButton: {
-    marginTop: 16,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 8,
-    backgroundColor: Colors.primary,
-  },
-  retryButtonText: {
-    color: Colors.textInverse,
-    fontSize: 14,
-    fontWeight: '600',
+  metaText: {
+    fontSize: 13,
+    color: Colors.textTertiary,
   },
 });
-
-

@@ -15,40 +15,24 @@ export function QuickActionButton({
   icon,
   label,
   onPress,
-  variant = 'primary',
+  variant = 'outline',
   disabled = false,
 }: QuickActionButtonProps) {
-  const isPrimary = variant === 'primary';
-  const isSecondary = variant === 'secondary';
-  const isOutline = variant === 'outline';
+  const filled = variant === 'primary' || variant === 'secondary';
+  const fill = variant === 'secondary' ? Colors.secondary : Colors.primary;
 
   return (
     <Pressable
-      style={({ pressed }) => [
-        styles.button,
-        isPrimary && styles.buttonPrimary,
-        isSecondary && styles.buttonSecondary,
-        isOutline && styles.buttonOutline,
-        disabled && styles.buttonDisabled,
-        pressed && !disabled && styles.buttonPressed,
-      ]}
+      style={({ pressed }) => [styles.button, disabled && styles.disabled, pressed && !disabled && styles.pressed]}
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
     >
-      <View style={[styles.iconContainer, isOutline && styles.iconContainerOutline]}>
-        <Ionicons
-          name={icon}
-          size={24}
-          color={isOutline ? Colors.primary : Colors.textInverse}
-        />
+      <View style={[styles.iconTile, filled ? { backgroundColor: fill } : styles.iconTileOutline]}>
+        <Ionicons name={icon} size={22} color={filled ? Colors.textInverse : Colors.primary} />
       </View>
-      <Text
-        style={[
-          styles.label,
-          isOutline ? styles.labelOutline : styles.labelFilled,
-          disabled && styles.labelDisabled,
-        ]}
-      >
+      <Text style={styles.label} numberOfLines={2}>
         {label}
       </Text>
     </Pressable>
@@ -57,55 +41,32 @@ export function QuickActionButton({
 
 const styles = StyleSheet.create({
   button: {
-    width: '48%',
+    flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-    borderRadius: 12,
     gap: 8,
-    minHeight: 100,
   },
-  buttonPrimary: {
-    backgroundColor: Colors.primary,
+  pressed: {
+    opacity: 0.7,
+    transform: [{ scale: 0.96 }],
   },
-  buttonSecondary: {
-    backgroundColor: Colors.secondary,
+  disabled: {
+    opacity: 0.45,
   },
-  buttonOutline: {
-    backgroundColor: Colors.surface,
-    borderWidth: 2,
-    borderColor: Colors.primary,
-  },
-  buttonDisabled: {
-    opacity: 0.5,
-  },
-  buttonPressed: {
-    opacity: 0.8,
-  },
-  iconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  iconTile: {
+    width: 54,
+    height: 54,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconContainerOutline: {
-    backgroundColor: Colors.infoLight,
+  iconTileOutline: {
+    backgroundColor: '#E6EBF4',
   },
   label: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
+    color: Colors.textPrimary,
     textAlign: 'center',
-  },
-  labelFilled: {
-    color: Colors.textInverse,
-  },
-  labelOutline: {
-    color: Colors.primary,
-  },
-  labelDisabled: {
-    opacity: 0.6,
+    lineHeight: 16,
   },
 });
-

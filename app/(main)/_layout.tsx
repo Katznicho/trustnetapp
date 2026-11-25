@@ -8,7 +8,7 @@ export default function MainLayout() {
         name="clients/create"
         options={{
           title: 'Add Client',
-          headerBackTitle: '',
+          headerShown: false,
         }}
       />
       <Stack.Screen
@@ -82,6 +82,13 @@ export default function MainLayout() {
         }}
       />
       <Stack.Screen
+        name="clients/registration-fee"
+        options={{
+          title: 'Registration Fee',
+          headerShown: false,
+        }}
+      />
+      <Stack.Screen
         name="clients/register-success"
         options={{
           title: 'Registration Success',
@@ -113,6 +120,13 @@ export default function MainLayout() {
         name="registrations/[registrationNo]"
         options={{
           title: 'Registration Details',
+          headerBackTitle: '',
+        }}
+      />
+      <Stack.Screen
+        name="account/change-password"
+        options={{
+          title: 'Change Password',
           headerBackTitle: '',
         }}
       />

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,18 +13,40 @@ import {
   View,
 } from 'react-native';
 
+import { CollectionMethodPicker, type CollectionMethod } from '@/components/collection-method-picker';
 import { KeyboardAwareForm } from '@/components/keyboard-aware-form';
+import { MobileMoneyStatusPanel, useMobileMoneyTracker } from '@/components/mobile-money-tracker';
 import { Colors } from '@/constants/colors';
-import { createCustomerDeposit, getCurrentSavingsCustomers } from '@/services/customers';
+import { createCustomerDeposit, getCurrentSavingsCustomers, sendSavingsDepositStkPush } from '@/services/customers';
+import { useCashCollection } from '@/store/agentSettingsStore';
 import { usePaymentsStore } from '@/store/paymentsStore';
 import { useSessionStore } from '@/store/sessionStore';
+import { formatUgandaPhone } from '@/utils/format';
+
+/** Reduce any input (07…, 7…, 2567…) to the 9-digit local number */
+const toLocalPhone = (input: string) => {
+  let digits = input.replace(/\D/g, '');
+  if (digits.startsWith('256')) digits = digits.slice(3);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits.slice(0, 9);
+};
 
 export default function RecordDepositScreen() {
+  // Opened from a customer's savings account: the customer and account are fixed
+  const params = useLocalSearchParams<{
+    customerNo?: string;
+    accountNo?: string;
+    customerName?: string;
+    phoneNo?: string;
+  }>();
+  const fixedCustomer = !!params.customerNo;
+  const tracker = useMobileMoneyTracker(60);
   const addDeposit = usePaymentsStore((state) => state.addDeposit);
   const agent = useSessionStore((state) => state.agent);
+  const { cashEnabled } = useCashCollection('deposit');
 
   const [savingsCustomers, setSavingsCustomers] = useState<any[]>([]);
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(params.customerNo ?? '');
   const [amount, setAmount] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingCustomers, setIsLoadingCustomers] = useState(false);
@@ -32,6 +54,13 @@ export default function RecordDepositScreen() {
   const [hasFetched, setHasFetched] = useState(false);
   const [showClientModal, setShowClientModal] = useState(false);
   const [clientSearchQuery, setClientSearchQuery] = useState('');
+  const [collectionMethod, setCollectionMethod] = useState<CollectionMethod>('cash');
+  const [phoneNo, setPhoneNo] = useState('');
+
+  // Cash collection is switched off for this agent: fall back to mobile money
+  useEffect(() => {
+    if (!cashEnabled && collectionMethod === 'cash') setCollectionMethod('airtel');
+  }, [cashEnabled, collectionMethod]);
 
   // Fetch savings customers on mount (only once)
   useEffect(() => {
@@ -54,7 +83,26 @@ export default function RecordDepositScreen() {
     fetchSavingsCustomers();
   }, [hasFetched, isLoadingCustomers]);
 
-  const selectedCustomer = savingsCustomers.find((customer) => customer.customerNo === selectedCustomerId) ?? null;
+  const selectedCustomer = useMemo(
+    () =>
+      savingsCustomers.find((customer) => customer.customerNo === selectedCustomerId) ??
+      (fixedCustomer && selectedCustomerId === params.customerNo
+        ? { customerNo: params.customerNo, customerName: params.customerName, phoneNo: params.phoneNo }
+        : null),
+    [savingsCustomers, selectedCustomerId, fixedCustomer, params.customerNo, params.customerName, params.phoneNo]
+  );
+
+  // Prefill the mobile money number with the selected customer's phone
+  useEffect(() => {
+    const phone = selectedCustomer?.phoneNo || selectedCustomer?.phoneNumber;
+    if (phone) setPhoneNo(toLocalPhone(String(phone)));
+  }, [selectedCustomer]);
+
+  const isMobileMoney = collectionMethod !== 'cash';
+  const phoneValid = /^7\d{8}$/.test(phoneNo);
+  const providerLabel = collectionMethod === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+  // Inputs are frozen while a prompt is live or once the deposit is confirmed
+  const locked = isSaving || tracker.locked;
   
   // Format amount with thousand separators
   const formatAmount = (value: string): string => {
@@ -72,7 +120,9 @@ export default function RecordDepositScreen() {
   };
 
   const parsedAmount = Number(amount.replace(/\D/g, ''));
-  const canSubmit = Boolean(selectedCustomerId && selectedCustomer && parsedAmount > 0);
+  const canSubmit = Boolean(
+    selectedCustomerId && selectedCustomer && parsedAmount > 0 && (!isMobileMoney || phoneValid)
+  );
 
   // Filter savings customers based on search query
   const filteredCustomers = useMemo(() => {
@@ -106,6 +156,36 @@ export default function RecordDepositScreen() {
       return;
     }
 
+    if (collectionMethod === 'cash' && !cashEnabled) {
+      Alert.alert('Cash collection disabled', 'Use Airtel Money or MTN MoMo for this deposit.');
+      return;
+    }
+
+    if (isMobileMoney) {
+      setIsSaving(true);
+      try {
+        const accountNo = String(
+          params.accountNo ??
+            selectedCustomer.accountNo ??
+            selectedCustomer.customerAccountNo ??
+            selectedCustomer.walletNo ??
+            walletNo
+        );
+        const result = await sendSavingsDepositStkPush(
+          collectionMethod === 'airtel' ? 'airtel' : 'mtn',
+          accountNo,
+          formatUgandaPhone(phoneNo),
+          parsedAmount
+        );
+        tracker.begin(result.transactionUID);
+      } catch (error: any) {
+        Alert.alert('Prompt not sent', error.message || 'Unable to send the payment prompt. Please try again.');
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
     setIsSaving(true);
     try {
       // Prepare request payload - using walletNo (customerNo) as customerNo
@@ -116,13 +196,6 @@ export default function RecordDepositScreen() {
       };
 
       // Console log what we send to the backend
-      console.log('=== Record Deposit - Request ===');
-      console.log('Endpoint: /CreateCustomerDeposit');
-      console.log('Payload:', JSON.stringify(requestPayload, null, 2));
-      console.log('Customer No (Wallet No):', requestPayload.customerNo);
-      console.log('Agent ID:', requestPayload.agentId);
-      console.log('Amount:', requestPayload.amount);
-      console.log('Selected Customer:', JSON.stringify(selectedCustomer, null, 2));
 
       // Call the API
       const result = await createCustomerDeposit(
@@ -132,10 +205,6 @@ export default function RecordDepositScreen() {
       );
 
       // Console log what the backend returns
-      console.log('=== Record Deposit - Response ===');
-      console.log('Result:', result);
-      console.log('Result type:', typeof result);
-      console.log('Result value:', result);
 
       // Also store locally for offline tracking
       addDeposit({
@@ -155,10 +224,6 @@ export default function RecordDepositScreen() {
         },
       ]);
     } catch (error: any) {
-      console.log('=== Record Deposit - Error ===');
-      console.log('Error:', error);
-      console.log('Error message:', error.message);
-      console.log('Error response:', error.response?.data);
       Alert.alert('Error', error.message || 'Unable to record the deposit. Please try again.');
       setIsSaving(false);
     }
@@ -169,7 +234,19 @@ export default function RecordDepositScreen() {
       <KeyboardAwareForm contentContainerStyle={styles.content}>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Client *</Text>
-          {isLoadingCustomers ? (
+          {fixedCustomer && selectedCustomer ? (
+            <View style={styles.clientSelector}>
+              <View style={styles.selectedClientDetails}>
+                <Text style={styles.selectedClientName}>{selectedCustomer.customerName || 'Unknown'}</Text>
+                <Text style={styles.selectedClientPhone}>
+                  {selectedCustomer.phoneNo || selectedCustomer.phoneNumber || 'N/A'}
+                </Text>
+                <Text style={styles.selectedClientWallet}>
+                  Account: {params.accountNo || selectedCustomer.customerNo}
+                </Text>
+              </View>
+            </View>
+          ) : isLoadingCustomers ? (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="small" color="#0A2351" />
               <Text style={styles.helperText}>Loading savings customers...</Text>
@@ -198,7 +275,7 @@ export default function RecordDepositScreen() {
               <Pressable
                 style={[styles.clientSelector, !selectedCustomerId && styles.clientSelectorEmpty]}
                 onPress={() => setShowClientModal(true)}
-                disabled={isSaving}
+                disabled={locked}
               >
                 {selectedCustomer ? (
                   <View style={styles.selectedClientDisplay}>
@@ -236,7 +313,7 @@ export default function RecordDepositScreen() {
               placeholderTextColor="#94A3B8"
               keyboardType="numeric"
               style={styles.amountInput}
-              editable={!isSaving}
+              editable={!locked}
             />
           </View>
           {parsedAmount > 0 && (
@@ -244,24 +321,76 @@ export default function RecordDepositScreen() {
               {parsedAmount.toLocaleString('en-US')} UGX
             </Text>
           )}
-          <Text style={styles.helperText}>Enter the deposit amount in Ugandan Shillings</Text>
         </View>
 
+        <View style={styles.formGroup}>
+          <Text style={styles.label}>Collection Method *</Text>
+          <CollectionMethodPicker
+            value={collectionMethod}
+            onChange={setCollectionMethod}
+            methods={cashEnabled ? undefined : ['airtel', 'mtn']}
+            disabled={locked || tracker.status !== 'idle'}
+          />
+        </View>
+
+        {isMobileMoney ? (
+          <View style={styles.formGroup}>
+            <Text style={styles.label}>Mobile Money Number *</Text>
+            <View style={styles.amountInputContainer}>
+              <Text style={styles.currencySymbol}>+256</Text>
+              <TextInput
+                value={phoneNo}
+                onChangeText={(t) => setPhoneNo(toLocalPhone(t))}
+                placeholder="7XX XXX XXX"
+                placeholderTextColor="#94A3B8"
+                keyboardType="phone-pad"
+                maxLength={13}
+                style={styles.amountInput}
+                editable={!locked}
+              />
+            </View>
+            {phoneNo.length === 9 && !phoneValid ? (
+              <Text style={styles.errorText}>Ugandan mobile numbers start with 7</Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={{ marginTop: 8 }}>
+          <MobileMoneyStatusPanel
+            tracker={tracker}
+            target={`+${formatUgandaPhone(phoneNo)}`}
+            providerLabel={providerLabel}
+            successTitle="Deposit received"
+            onResend={handleSubmit}
+            resendDisabled={!canSubmit}
+            isResending={isSaving}
+            onDone={() => router.back()}
+          />
+        </View>
+
+        {tracker.status === 'idle' ? (
         <Pressable
           onPress={handleSubmit}
-          disabled={!canSubmit || isSaving || savingsCustomers.length === 0 || !selectedCustomerId || isLoadingCustomers}
+          disabled={!canSubmit || isSaving || (!fixedCustomer && (savingsCustomers.length === 0 || isLoadingCustomers))}
           style={({ pressed }) => [
             styles.submitButton,
-            (!canSubmit || isSaving || savingsCustomers.length === 0 || !selectedCustomerId || isLoadingCustomers) && styles.submitButtonDisabled,
+            (!canSubmit || isSaving || (!fixedCustomer && (savingsCustomers.length === 0 || isLoadingCustomers))) && styles.submitButtonDisabled,
             pressed && canSubmit && styles.submitButtonPressed,
           ]}
         >
           {isSaving ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.submitButtonText}>Save Deposit</Text>
+            <Text style={styles.submitButtonText}>
+              {collectionMethod === 'cash'
+                ? 'Save Deposit'
+                : collectionMethod === 'airtel'
+                  ? 'Send Airtel Money Prompt'
+                  : 'Send MTN MoMo Prompt'}
+            </Text>
           )}
         </Pressable>
+        ) : null}
       </KeyboardAwareForm>
 
       {/* Client Selection Modal */}

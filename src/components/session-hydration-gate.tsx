@@ -15,7 +15,6 @@ export function SessionHydrationGate({ children }: SessionHydrationGateProps) {
   useEffect(() => {
     const timeout = setTimeout(() => {
       if (!isHydrated) {
-        console.warn('Session hydration taking too long, forcing splash screen to hide');
         setForceShow(true);
         SplashScreen.hideAsync().catch(() => {
           // noop - splash screen already hidden or fails silently

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as FileSystem from 'expo-file-system/legacy';
-import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -78,8 +78,6 @@ export default function WalletStatementScreen() {
 
   // Debug: Log when pdfUri or showPdf changes
   useEffect(() => {
-    console.log('State Update - pdfUri:', pdfUri ? `${pdfUri.substring(0, 100)}...` : 'null');
-    console.log('State Update - showPdf:', showPdf);
   }, [pdfUri, showPdf]);
 
   useEffect(() => {
@@ -248,10 +246,7 @@ export default function WalletStatementScreen() {
       const startDate = tempStartDate.toISOString().split('T')[0];
       const endDate = tempEndDate.toISOString().split('T')[0];
 
-      console.log('=== View Statement API Response ===');
       const statement = await getCustomerAccountStatement(accountNumber, startDate, endDate);
-      console.log('Response Type:', typeof statement);
-      console.log('Response Length:', typeof statement === 'string' ? statement.length : 'N/A');
       
       // API returns base64 string directly - save to file
       const base64Data = String(statement).replace(/^data:application\/pdf;base64,/, '');
@@ -265,15 +260,12 @@ export default function WalletStatementScreen() {
         encoding: FileSystem.EncodingType.Base64,
       });
 
-      console.log('PDF saved to:', fileUri);
-      console.log('Setting PDF URI and showing PDF...');
       
       // Set PDF file URI and show PDF viewer (react-native-pdf)
       const fileUriForPdf = Platform.OS === 'ios' ? fileUri : `file://${fileUri}`;
       setPdfUri(fileUriForPdf);
       setShowPdf(true);
       
-      console.log('PDF URI set, showPdf set to true');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to load statement. Please try again.');
     } finally {
@@ -343,6 +335,27 @@ export default function WalletStatementScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Deposit into this savings account */}
+        {walletType === 'deposit' ? (
+          <Pressable
+            style={({ pressed }) => [styles.depositButton, pressed && styles.downloadButtonPressed]}
+            onPress={() =>
+              router.push({
+                pathname: '/(main)/payments/record-deposit',
+                params: {
+                  customerNo: String(customerNo ?? ''),
+                  accountNo: String(account?.accountNo || account?.accountNumber || ''),
+                  customerName: client?.name || (client as any)?.customerName || '',
+                  phoneNo: client?.phoneNumber || (client as any)?.phoneNo || '',
+                },
+              })
+            }
+          >
+            <Ionicons name="add-circle-outline" size={20} color="#FFFFFF" />
+            <Text style={styles.downloadButtonText}>Deposit</Text>
+          </Pressable>
+        ) : null}
 
         {/* Download Button */}
         <Pressable
@@ -449,14 +462,11 @@ export default function WalletStatementScreen() {
               style={styles.pdfViewer}
               trustAllCerts={false}
               onLoadComplete={(numberOfPages: number) => {
-                console.log(`PDF loaded: ${numberOfPages} pages`);
               }}
               onError={(error: any) => {
-                console.log('PDF error:', error);
                 Alert.alert('Error', 'Failed to load PDF. Please try again.');
               }}
               onPageChanged={(page: number, numberOfPages: number) => {
-                console.log(`Current page: ${page} of ${numberOfPages}`);
               }}
             />
           ) : (
@@ -766,6 +776,17 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 10,
     backgroundColor: Colors.primary,
+  },
+  depositButton: {
+    marginHorizontal: 20,
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 10,
+    backgroundColor: Colors.success,
   },
   downloadButtonPressed: {
     opacity: 0.85,
