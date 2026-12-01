@@ -25,6 +25,8 @@ import {
   type MobileMoneyStatus,
 } from '@/services/customers';
 import { formatCurrency, formatUgandaPhone } from '@/utils/format';
+import { confirmMoMoProvider, detectMoMoProvider, networkLabel, toUgandaNationalNumber } from '@/utils/mobile-network';
+import { NetworkHint, useAutoSelectNetwork } from '@/components/network-hint';
 
 /** How long the agent waits for the customer before they can resend */
 const PROMPT_WAIT_SECONDS = 60;
@@ -53,8 +55,8 @@ export default function RegistrationFeeScreen() {
     agentId?: string;
   }>();
 
-  const [method, setMethod] = useState<CollectionMethod>(guessProvider(params.phoneNumber ?? ''));
-  const [phoneNo, setPhoneNo] = useState(toLocalPhone(params.phoneNumber ?? ''));
+  const [method, setMethod] = useState<CollectionMethod>(detectMoMoProvider(params.phoneNumber ?? '') ?? 'mtn');
+  const [phoneNo, setPhoneNo] = useState(toUgandaNationalNumber(params.phoneNumber ?? ''));
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [sendCount, setSendCount] = useState(0);
@@ -76,10 +78,11 @@ export default function RegistrationFeeScreen() {
 
   const formattedPhone = formatUgandaPhone(phoneNo);
   const phoneValid = /^7\d{8}$/.test(phoneNo);
-  const providerLabel = method === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+  const providerLabel = networkLabel(method === 'airtel' ? 'airtel' : 'mtn');
   const promptTarget = `+${formattedPhone}`;
   // Payment details can only change between attempts
   const locked = isSending || waiting || paid;
+  useAutoSelectNetwork(phoneNo, method, setMethod, !locked);
 
   const loadPayments = useCallback(async () => {
     if (!params.registrationNo) return;
@@ -119,12 +122,20 @@ export default function RegistrationFeeScreen() {
     [params.registrationNo, startWait]
   );
 
+  // Manual send/resend: double-check the network matches the number first
+  const handleSendPress = async () => {
+    const provider = await confirmMoMoProvider(method === 'airtel' ? 'airtel' : 'mtn', phoneNo);
+    if (!provider) return;
+    if (provider !== method) setMethod(provider);
+    sendPrompt(provider, formattedPhone);
+  };
+
   // On open: send the prompt automatically and load any payments already recorded
   useEffect(() => {
     if (autoSent.current) return;
     autoSent.current = true;
     loadPayments();
-    if (phoneValid) sendPrompt(method, formattedPhone);
+    if (phoneValid && detectMoMoProvider(phoneNo) === method) sendPrompt(method, formattedPhone);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -239,13 +250,14 @@ export default function RegistrationFeeScreen() {
           required
           prefix="+256"
           value={phoneNo}
-          onChangeText={(t) => setPhoneNo(toLocalPhone(t))}
+          onChangeText={(t) => setPhoneNo(toUgandaNationalNumber(t))}
           placeholder="7XX XXX XXX"
           keyboardType="phone-pad"
           maxLength={13}
           editable={!locked}
           error={phoneNo.length === 9 && !phoneValid ? 'Ugandan mobile numbers start with 7' : null}
         />
+        {phoneValid ? <NetworkHint phone={phoneNo} method={method} /> : null}
       </FormSection>
 
       {/* ---------------- Actions ---------------- */}
@@ -267,7 +279,7 @@ export default function RegistrationFeeScreen() {
           <ActionButton
             label={pushSent ? `Resend ${providerLabel} prompt` : `Send ${providerLabel} prompt`}
             icon={pushSent ? 'refresh' : 'send'}
-            onPress={() => sendPrompt(method, formattedPhone)}
+            onPress={handleSendPress}
             disabled={!phoneValid}
             loading={isSending}
             loadingLabel="Sending…"
@@ -357,18 +369,6 @@ function PaymentRow({ payment, first }: { payment: any; first: boolean }) {
   );
 }
 
-/** Reduce any input (07…, 7…, 2567…) to the 9-digit local number */
-function toLocalPhone(input: string) {
-  let digits = input.replace(/\D/g, '');
-  if (digits.startsWith('256')) digits = digits.slice(3);
-  if (digits.startsWith('0')) digits = digits.slice(1);
-  return digits.slice(0, 9);
-}
-
-/** Uganda prefixes: Airtel 070/074/075, MTN 076/077/078/079 */
-function guessProvider(phone: string): CollectionMethod {
-  return /^(70|74|75)/.test(toLocalPhone(phone)) ? 'airtel' : 'mtn';
-}
 
 const styles = StyleSheet.create({
   summary: {

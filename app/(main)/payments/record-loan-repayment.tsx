@@ -18,6 +18,8 @@ import { registerLoanRepayment, sendLoanRepaymentStkPush } from '@/services/cust
 import { useClientsStore } from '@/store/clientsStore';
 import { useSessionStore } from '@/store/sessionStore';
 import { formatCurrency, formatUgandaPhone } from '@/utils/format';
+import { confirmMoMoProvider, networkLabel } from '@/utils/mobile-network';
+import { NetworkHint, useAutoSelectNetwork } from '@/components/network-hint';
 
 export default function RecordLoanRepaymentScreen() {
   const params = useLocalSearchParams<{
@@ -76,6 +78,7 @@ export default function RecordLoanRepaymentScreen() {
 
   const repaymentAmount = parseFloat(amount || '0');
   const formattedPhone = formatUgandaPhone(phoneNo);
+  useAutoSelectNetwork(phoneNo, collectionMethod, setCollectionMethod);
   const needsPhone = collectionMethod !== 'cash';
 
   const canSubmit = 
@@ -113,8 +116,13 @@ export default function RecordLoanRepaymentScreen() {
         return;
       }
 
-      const provider = collectionMethod === 'airtel' ? 'airtel' : 'mtn';
-      const providerLabel = collectionMethod === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+      const provider = await confirmMoMoProvider(collectionMethod === 'airtel' ? 'airtel' : 'mtn', formattedPhone);
+      if (!provider) {
+        setIsSubmitting(false);
+        return;
+      }
+      if (provider !== collectionMethod) setCollectionMethod(provider);
+      const providerLabel = networkLabel(provider);
       const resultMessage = await sendLoanRepaymentStkPush(
         provider,
         loanNo,
@@ -247,6 +255,7 @@ export default function RecordLoanRepaymentScreen() {
             {phoneNo.trim() !== '' && (
               <Text style={styles.amountHelper}>Sending to {formattedPhone}</Text>
             )}
+            <NetworkHint phone={phoneNo} method={collectionMethod} />
             {phoneNo.trim() !== '' && formattedPhone.length < 12 && (
               <Text style={styles.errorText}>Enter a valid Uganda phone number</Text>
             )}

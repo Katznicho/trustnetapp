@@ -22,6 +22,8 @@ import { useCashCollection } from '@/store/agentSettingsStore';
 import { usePaymentsStore } from '@/store/paymentsStore';
 import { useSessionStore } from '@/store/sessionStore';
 import { formatUgandaPhone } from '@/utils/format';
+import { confirmMoMoProvider, networkLabel } from '@/utils/mobile-network';
+import { NetworkHint, useAutoSelectNetwork } from '@/components/network-hint';
 
 /** Reduce any input (07…, 7…, 2567…) to the 9-digit local number */
 const toLocalPhone = (input: string) => {
@@ -100,9 +102,10 @@ export default function RecordDepositScreen() {
 
   const isMobileMoney = collectionMethod !== 'cash';
   const phoneValid = /^7\d{8}$/.test(phoneNo);
-  const providerLabel = collectionMethod === 'airtel' ? 'Airtel Money' : 'MTN MoMo';
+  const providerLabel = networkLabel(collectionMethod === 'airtel' ? 'airtel' : 'mtn');
   // Inputs are frozen while a prompt is live or once the deposit is confirmed
   const locked = isSaving || tracker.locked;
+  useAutoSelectNetwork(phoneNo, collectionMethod, setCollectionMethod, !locked && tracker.status === 'idle');
   
   // Format amount with thousand separators
   const formatAmount = (value: string): string => {
@@ -162,6 +165,9 @@ export default function RecordDepositScreen() {
     }
 
     if (isMobileMoney) {
+      const provider = await confirmMoMoProvider(collectionMethod === 'airtel' ? 'airtel' : 'mtn', phoneNo);
+      if (!provider) return;
+      if (provider !== collectionMethod) setCollectionMethod(provider);
       setIsSaving(true);
       try {
         const accountNo = String(
@@ -172,7 +178,7 @@ export default function RecordDepositScreen() {
             walletNo
         );
         const result = await sendSavingsDepositStkPush(
-          collectionMethod === 'airtel' ? 'airtel' : 'mtn',
+          provider,
           accountNo,
           formatUgandaPhone(phoneNo),
           parsedAmount
@@ -351,7 +357,9 @@ export default function RecordDepositScreen() {
             </View>
             {phoneNo.length === 9 && !phoneValid ? (
               <Text style={styles.errorText}>Ugandan mobile numbers start with 7</Text>
-            ) : null}
+            ) : (
+              <NetworkHint phone={phoneNo} method={collectionMethod} />
+            )}
           </View>
         ) : null}
 
