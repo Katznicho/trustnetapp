@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, Stack } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -80,6 +81,8 @@ function Requirement({ met, label }: { met: boolean; label: string }) {
 
 export default function ChangePasswordScreen() {
   const agent = useSessionStore((state) => state.agent);
+  // Signed in with a temporary password: they can't leave this screen until they set a new one
+  const isForced = !!agent?.mustChangePassword;
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -106,9 +109,22 @@ export default function ChangePasswordScreen() {
         confirmPassword,
       });
 
+      // Keep the lock screen in step with the new password
+      await SecureStore.setItemAsync('emicon-stored-password', newPassword);
+
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+
+      if (isForced) {
+        useSessionStore.setState((state) => ({
+          agent: state.agent ? { ...state.agent, mustChangePassword: false } : null,
+        }));
+        Alert.alert('Password Set', `${message} Use your new password the next time you sign in.`, [
+          { text: 'Continue', onPress: () => router.replace('/(main)/(tabs)/dashboard') },
+        ]);
+        return;
+      }
 
       Alert.alert('Password Changed', `${message} Use your new password the next time you sign in.`, [
         { text: 'Done', onPress: () => router.back() },
@@ -126,13 +142,18 @@ export default function ChangePasswordScreen() {
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
+      {isForced ? (
+        <Stack.Screen options={{ title: 'Set New Password', headerBackVisible: false, gestureEnabled: false }} />
+      ) : null}
       <View style={styles.intro}>
         <View style={styles.introIcon}>
           <Ionicons name="shield-checkmark-outline" size={28} color={Colors.secondary} />
         </View>
-        <Text style={styles.title}>Update your password</Text>
+        <Text style={styles.title}>{isForced ? 'Set a new password' : 'Update your password'}</Text>
         <Text style={styles.subtitle}>
-          For your security, confirm your current password before choosing a new one.
+          {isForced
+            ? 'You signed in with a temporary password. Enter it as your current password, then choose a new one to continue.'
+            : 'For your security, confirm your current password before choosing a new one.'}
         </Text>
       </View>
 

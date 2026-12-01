@@ -25,33 +25,29 @@ export async function login({ username, password }: LoginPayload): Promise<AuthR
       throw new Error(response.data.message || 'Authentication failed');
     }
 
-    // Check if authentication was successful (data should be true/1 for success)
-    const isAuthenticated = response.data.data === true || response.data.data === 1 || response.data.data === '1';
-
-    if (!isAuthenticated) {
+    // AuthenticateAgent returns data: true only when the username and password match.
+    if (response.data.response !== 'success' || !isTruthyFlag(response.data.data)) {
       throw new Error('Invalid credentials. Please check your username and password.');
     }
 
-    // Fetch user profile data to get agent details
     let agentName = normalizedUsername;
     let agentId = normalizedUsername;
+    let mustChangePassword = false;
 
-    try {
-      const profileResponse = await api.post('/GetUserProfileData', {
-        userID: normalizedUsername,
-      });
+    const profileResponse = await api.post('/GetUserProfileData', {
+      userID: normalizedUsername,
+    });
 
-      if (profileResponse.data.response === 'success' && profileResponse.data.data) {
-        const profileData = typeof profileResponse.data.data === 'string' 
-          ? JSON.parse(profileResponse.data.data) 
-          : profileResponse.data.data;
-        
-        agentName = profileData.name || profileData.fullName || normalizedUsername;
-        agentId = profileData.id || profileData.userID || normalizedUsername;
-      }
-    } catch (profileError: any) {
-      // If profile fetch fails, use username as fallback
+    const rawProfile = profileResponse.data?.data;
+    const profileData = typeof rawProfile === 'string' ? JSON.parse(rawProfile) : rawProfile;
+
+    if (profileResponse.data?.response !== 'success' || !profileData) {
+      throw new Error('Unable to load your agent profile. Please try again.');
     }
+
+    agentName = profileData.fullName || profileData.name || normalizedUsername;
+    agentId = profileData.agentID || profileData.id || profileData.userID || normalizedUsername;
+    mustChangePassword = isTruthyFlag(profileData.changePassword);
 
     // Generate a session token (in a real app, this might come from the backend)
     const token = `trustnet-${normalizedUsername}-${Date.now()}`;
@@ -62,6 +58,7 @@ export async function login({ username, password }: LoginPayload): Promise<AuthR
         id: agentId,
         name: agentName,
         username: normalizedUsername,
+        mustChangePassword,
       },
     };
 
@@ -247,7 +244,7 @@ export async function changePassword({
       password: currentPassword,
     });
 
-    if (authResponse.data.response === 'error' || !isTruthyFlag(authResponse.data.data)) {
+    if (authResponse.data.response !== 'success' || !isTruthyFlag(authResponse.data.data)) {
       throw new Error('Your current password is incorrect.');
     }
 

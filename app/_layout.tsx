@@ -59,8 +59,10 @@ export default function RootLayout() {
   // Navigate to dashboard when unlocking (but NOT when just dismissing warning)
   useEffect(() => {
     if (prevIsLockedRef.current === true && isLocked === false && status === 'authenticated') {
-      // App was just unlocked, navigate to dashboard
-      router.replace('/(main)/(tabs)/dashboard');
+      // App was just unlocked: back to the dashboard, or to setting a new password
+      // if the agent is still on a temporary one
+      const mustChangePassword = useSessionStore.getState().agent?.mustChangePassword;
+      router.replace(mustChangePassword ? '/(main)/account/change-password' : '/(main)/(tabs)/dashboard');
     }
     prevIsLockedRef.current = isLocked;
   }, [isLocked, status]);

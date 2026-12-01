@@ -2,6 +2,8 @@ export type Agent = {
   id: string;
   name: string;
   username: string;
+  /** True when the agent signed in with a temporary password and must set a new one. */
+  mustChangePassword?: boolean;
 };
 
 export type Client = {

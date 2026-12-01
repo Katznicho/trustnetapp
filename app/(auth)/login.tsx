@@ -44,8 +44,9 @@ export default function LoginScreen() {
       if (isLocked) {
         // App is locked, don't navigate - lock screen will show
       } else {
-        // App is unlocked, navigate to dashboard
-        router.replace('/(main)/(tabs)/dashboard');
+        // Agents on a temporary password must set a new one before using the app
+        const mustChangePassword = useSessionStore.getState().agent?.mustChangePassword;
+        router.replace(mustChangePassword ? '/(main)/account/change-password' : '/(main)/(tabs)/dashboard');
       }
     } catch (err) {
       let message = err instanceof Error ? err.message : 'Unable to sign in. Please try again.';
