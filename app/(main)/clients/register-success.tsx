@@ -55,16 +55,6 @@ export default function RegisterSuccessScreen() {
       }
 
       setIsSubmitting(false);
-
-      // Auto-navigate after 2 seconds
-      const timer = setTimeout(() => {
-        router.replace('/(main)/(tabs)/clients');
-      }, 2000);
-
-      // Cleanup timer on unmount
-      return () => {
-        clearTimeout(timer);
-      };
     } catch (err: any) {
       setError(err.message || 'Failed to complete registration');
       setIsSubmitting(false);
@@ -90,14 +80,30 @@ export default function RegisterSuccessScreen() {
     router.replace('/(main)/(tabs)/clients');
   };
 
+  // The registration is submitted; the fee is paid from Submitted registrations
+  const goToSubmitted = () => {
+    router.replace('/(main)/registrations/submitted');
+  };
+
+  const payFeeNow = () => {
+    router.replace({
+      pathname: '/(main)/clients/registration-fee',
+      params: {
+        registrationNo: params.registrationNo,
+        name: params.name,
+        phoneNumber: params.phoneNumber,
+      },
+    });
+  };
+
   if (isSubmitting) {
     return (
       <View style={styles.container}>
         <View style={styles.content}>
           <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.title}>Completing Registration...</Text>
+          <Text style={styles.title}>Submitting Registration...</Text>
           <Text style={styles.subtitle}>
-            Please wait while we finalize {params.name}'s registration.
+            {`Please wait while we submit ${params.name}'s registration.`}
           </Text>
         </View>
       </View>
@@ -127,16 +133,21 @@ export default function RegisterSuccessScreen() {
         <View style={styles.iconContainer}>
           <Ionicons name="checkmark-circle" size={80} color={Colors.success} />
         </View>
-        <Text style={styles.title}>Registration Successful!</Text>
+        <Text style={styles.title}>Registration Submitted</Text>
         <Text style={styles.subtitle}>
-          {params.name} has been successfully registered.
+          {`${params.name}'s registration (${params.registrationNo}) has been submitted. Collect the registration fee to complete it, now or later from Submitted registrations.`}
         </Text>
         <Text style={styles.phoneText}>Phone: {params.phoneNumber}</Text>
       </View>
 
-      <Pressable style={styles.button} onPress={handleContinue}>
-        <Text style={styles.buttonText}>Continue</Text>
-      </Pressable>
+      <View style={styles.actions}>
+        <Pressable style={[styles.button, { marginBottom: 0 }]} onPress={payFeeNow}>
+          <Text style={styles.buttonText}>Pay registration fee now</Text>
+        </Pressable>
+        <Pressable style={[styles.button, styles.secondaryButton]} onPress={goToSubmitted}>
+          <Text style={[styles.buttonText, styles.secondaryButtonText]}>Go to submitted registrations</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -180,6 +191,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#0A2351',
     marginBottom: 32,
+  },
+  actions: {
+    gap: 12,
+    marginBottom: 32,
+  },
+  secondaryButton: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: '#0A2351',
+    marginBottom: 0,
+  },
+  secondaryButtonText: {
+    color: '#0A2351',
   },
   buttonText: {
     fontSize: 16,

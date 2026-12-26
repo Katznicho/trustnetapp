@@ -57,7 +57,7 @@ export function FormHeader({
 /* ------------------------------------------------------------------ */
 
 /** The full client onboarding journey, shared by all registration screens */
-export const ONBOARDING_STEPS = ['Phone', 'NIN', 'Details', 'Verify', 'Fee'];
+export const ONBOARDING_STEPS = ['Phone', 'NIN', 'Details', 'Verify'];
 
 export function StepIndicator({ steps, current }: { steps: string[]; current: number }) {
   return (

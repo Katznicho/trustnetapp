@@ -10,9 +10,7 @@ import {
   FieldLabel,
   FormHeader,
   FormSection,
-  ONBOARDING_STEPS,
   StatusBanner,
-  StepIndicator,
   formScreen,
   useCountdown,
 } from '@/components/form-kit';
@@ -32,27 +30,22 @@ import { NetworkHint, useAutoSelectNetwork } from '@/components/network-hint';
 const PROMPT_WAIT_SECONDS = 60;
 const POLL_INTERVAL_MS = 5_000;
 const MAX_POLLS = 36; // ~3 minutes per prompt
-const AUTO_SUBMIT_DELAY_MS = 1_500;
 
 /**
- * Registration fee (mandatory). The payment prompt is sent automatically when the
- * screen opens; BC determines the amount. Payment is confirmed with
- * CheckMobileMoneyTransactionStatus, and the registration is only submitted once paid.
- * If the prompt is not received, the agent can resend it after one minute, to the same
- * or a different number / network. Payments recorded so far are listed for reference.
+ * Registration fee for a submitted registration, opened from Submitted registrations
+ * (or straight after submitting). The number defaults to the customer's phone, and the
+ * agent can change the number and network before sending the prompt; BC determines the
+ * amount. Payment is confirmed with CheckMobileMoneyTransactionStatus. If the prompt is
+ * not received, the agent can resend it after one minute, to the same or a different
+ * number / network. Payments recorded so far are listed for reference.
  */
 export default function RegistrationFeeScreen() {
   const params = useLocalSearchParams<{
     registrationNo: string;
     name: string;
     phoneNumber: string;
-    email?: string;
-    address?: string;
-    nationalId?: string;
-    idType?: string;
-    idFrontImage?: string;
-    idBackImage?: string;
-    agentId?: string;
+    /** 'list' when opened from Submitted registrations */
+    from?: string;
   }>();
 
   const [method, setMethod] = useState<CollectionMethod>(detectMoMoProvider(params.phoneNumber ?? '') ?? 'mtn');
@@ -67,7 +60,6 @@ export default function RegistrationFeeScreen() {
   const [payments, setPayments] = useState<any[]>([]);
   const [isLoadingPayments, setIsLoadingPayments] = useState(false);
   const pollCount = useRef(0);
-  const autoSent = useRef(false);
   const wait = useCountdown(PROMPT_WAIT_SECONDS);
   const startWait = wait.start;
 
@@ -130,14 +122,11 @@ export default function RegistrationFeeScreen() {
     sendPrompt(provider, formattedPhone);
   };
 
-  // On open: send the prompt automatically and load any payments already recorded
+  // On open: load any payments already recorded. The agent confirms or changes the
+  // number before sending the prompt.
   useEffect(() => {
-    if (autoSent.current) return;
-    autoSent.current = true;
     loadPayments();
-    if (phoneValid && detectMoMoProvider(phoneNo) === method) sendPrompt(method, formattedPhone);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadPayments]);
 
   const checkStatus = useCallback(async (source: 'button' | 'auto' = 'auto') => {
     // TEMP (testing)
@@ -175,21 +164,15 @@ export default function RegistrationFeeScreen() {
     return () => clearInterval(timer);
   }, [payStatus, transactionUID, checkStatus]);
 
-  const goToSubmission = useCallback(() => {
-    router.replace({ pathname: '/(main)/clients/register-success', params });
-  }, [params]);
-
-  // Payment confirmed: submit the registration
-  useEffect(() => {
-    if (!paid) return;
-    const t = setTimeout(goToSubmission, AUTO_SUBMIT_DELAY_MS);
-    return () => clearTimeout(t);
-  }, [paid, goToSubmission]);
+  // Back to Submitted registrations (it reloads when shown)
+  const goToSubmitted = useCallback(() => {
+    if (params.from === 'list' && router.canGoBack()) router.back();
+    else router.replace('/(main)/registrations/submitted');
+  }, [params.from]);
 
   return (
     <KeyboardAwareForm style={formScreen.container} contentContainerStyle={formScreen.content}>
-      <FormHeader title="Registration fee" />
-      <StepIndicator steps={ONBOARDING_STEPS} current={4} />
+      <FormHeader title="Pay registration fee" />
 
       <View style={styles.summary}>
         <View style={styles.summaryItem}>
@@ -211,7 +194,7 @@ export default function RegistrationFeeScreen() {
       ) : sendError ? (
         <StatusBanner tone="error" title="Prompt not sent" message={sendError} />
       ) : paid ? (
-        <StatusBanner tone="success" loading title="Payment received" message="Submitting the registration…" />
+        <StatusBanner tone="success" title="Payment received" message="The registration fee has been paid." />
       ) : failed ? (
         <StatusBanner
           tone="error"
@@ -262,7 +245,7 @@ export default function RegistrationFeeScreen() {
 
       {/* ---------------- Actions ---------------- */}
       {paid ? (
-        <ActionButton label="Submit registration" icon="arrow-forward" onPress={goToSubmission} />
+        <ActionButton label="Back to submitted registrations" icon="arrow-forward" onPress={goToSubmitted} />
       ) : waiting ? (
         transactionUID ? (
           <ActionButton

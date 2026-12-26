@@ -258,19 +258,13 @@ export default function VerifyPhoneScreen() {
   };
 
   const handleFinalSubmission = async () => {
-    // Collect the registration fee (STK push) before final submission
+    // Submit the registration now; the fee is collected later from Submitted registrations
     router.replace({
-      pathname: '/(main)/clients/registration-fee',
+      pathname: '/(main)/clients/register-success',
       params: {
         registrationNo: params.registrationNo,
         name: params.name,
         phoneNumber: params.phoneNumber,
-        email: params.email || '',
-        address: params.address || '',
-        nationalId: params.nationalId,
-        idType: params.idType,
-        ...(params.idFrontImage && { idFrontImage: params.idFrontImage }),
-        ...(params.idBackImage && { idBackImage: params.idBackImage }),
         agentId: params.agentId,
       },
     });

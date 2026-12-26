@@ -1,9 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     FlatList,
     Pressable,
     RefreshControl,
@@ -17,7 +16,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '@/constants/colors';
 import {
     getSubmittedRegistrations,
-    receiveCustomerRegistrationFee,
     Registration,
 } from '@/services/customers';
 import { useSessionStore } from '@/store/sessionStore';
@@ -31,11 +29,14 @@ export default function SubmittedRegistrationsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [isReceivingFee, setIsReceivingFee] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadRegistrations();
-  }, [agentId]);
+  // Reload whenever the screen is shown, so a fee just paid is reflected
+  useFocusEffect(
+    useCallback(() => {
+      loadRegistrations();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [agentId])
+  );
 
   const loadRegistrations = async () => {
     try {
@@ -65,44 +66,18 @@ export default function SubmittedRegistrationsScreen() {
     }
   };
 
-  const handleReceiveFee = async (registration: Registration) => {
-    if (!registration.registrationNo) {
-      Alert.alert('Error', 'Registration number is missing');
-      return;
-    }
-
-    Alert.alert(
-      'Confirm',
-      'Receive registration fee?',
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-        {
-          text: 'Confirm',
-          onPress: async () => {
-            try {
-              setIsReceivingFee(registration.registrationNo || null);
-              await receiveCustomerRegistrationFee(registration.registrationNo!);
-              
-              Alert.alert('Success', 'Fee received successfully', [
-                {
-                  text: 'OK',
-                  onPress: () => {
-                    loadRegistrations();
-                  },
-                },
-              ]);
-            } catch (err: any) {
-              Alert.alert('Error', err.message || 'Failed to receive fee');
-            } finally {
-              setIsReceivingFee(null);
-            }
-          },
-        },
-      ]
-    );
+  // Opens the payment screen, where the agent can change the number and network
+  const handlePayFee = (registration: Registration) => {
+    if (!registration.registrationNo) return;
+    router.push({
+      pathname: '/(main)/clients/registration-fee',
+      params: {
+        registrationNo: registration.registrationNo,
+        name: registration.customerName || registration.customerNo || '',
+        phoneNumber: registration.phoneNo || '',
+        from: 'list',
+      },
+    });
   };
 
   // Filter registrations based on search query
@@ -242,22 +217,11 @@ export default function SubmittedRegistrationsScreen() {
               </Pressable>
 
               <Pressable
-                style={({ pressed }) => [
-                  styles.receiveFeeButton,
-                  pressed && styles.receiveFeeButtonPressed,
-                  isReceivingFee === item.registrationNo && styles.receiveFeeButtonDisabled,
-                ]}
-                onPress={() => handleReceiveFee(item)}
-                disabled={isReceivingFee === item.registrationNo}
+                style={({ pressed }) => [styles.receiveFeeButton, pressed && styles.receiveFeeButtonPressed]}
+                onPress={() => handlePayFee(item)}
               >
-                {isReceivingFee === item.registrationNo ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
-                ) : (
-                  <>
-                    <Ionicons name="cash" size={18} color="#FFFFFF" />
-                    <Text style={styles.receiveFeeButtonText}>Pay Registration Fee</Text>
-                  </>
-                )}
+                <Ionicons name="cash" size={18} color="#FFFFFF" />
+                <Text style={styles.receiveFeeButtonText}>Pay Registration Fee</Text>
               </Pressable>
             </View>
           </View>
