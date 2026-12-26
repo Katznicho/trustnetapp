@@ -33,6 +33,13 @@ export default function MainLayout() {
         }}
       />
       <Stack.Screen
+        name="loans/collections-due"
+        options={{
+          title: 'Collections Due',
+          headerBackTitle: '',
+        }}
+      />
+      <Stack.Screen
         name="loans/overdue"
         options={{
           title: 'My Overdue Loans',

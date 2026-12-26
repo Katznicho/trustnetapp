@@ -1,7 +1,8 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: 'https://graph.trustnet.co.ug/api',
+  baseURL: 'https://graph.trustnet.co.ug/api', // production
+  // baseURL: 'https://api-test.trustnet.co.ug/api', // test
   // baseURL: 'https://trustnet.emicon-group.com/AgentAPI/api',
   // baseURL: 'https://tfs.emicon-group.com/AgentAPI/api',
   timeout: 30_000,

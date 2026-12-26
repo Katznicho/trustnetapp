@@ -739,6 +739,19 @@ export async function getOverdueLoans(): Promise<Loan[]> {
 /**
  * Get loan collections due
  */
+/**
+ * Collections due for one agent. LoanCollectionsDue covers the whole company and has no
+ * agent field, so keep only the instalments on this agent's own loans (GetAgentLoans).
+ * This matches the dashboard's myCollections / myCollectionsAmount. Oldest due first.
+ */
+export async function getAgentCollectionsDue(agentId: string): Promise<CollectionDue[]> {
+  const [collections, loans] = await Promise.all([getLoanCollectionsDue(), getAgentLoans(agentId)]);
+  const agentLoanNos = new Set(loans.map((loan: any) => String(loan.loanNo ?? loan.id ?? '')).filter(Boolean));
+  return collections
+    .filter((c: any) => agentLoanNos.has(String(c.loanNo ?? '')))
+    .sort((a: any, b: any) => String(a.dueDate ?? '').localeCompare(String(b.dueDate ?? '')));
+}
+
 export async function getLoanCollectionsDue(): Promise<CollectionDue[]> {
   try {
     

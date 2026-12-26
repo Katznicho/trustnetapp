@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -62,10 +62,10 @@ export default function DashboardScreen() {
   const fetchProfile = useProfileStore((state) => state.fetchProfile);
 
   const loadDashboard = useCallback(
-    async (mode: 'initial' | 'refresh' = 'initial') => {
+    async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
       if (!agentId) return;
       if (mode === 'refresh') setIsRefreshing(true);
-      else setIsLoading(true);
+      else if (mode === 'initial') setIsLoading(true);
       setError(null);
       try {
         const [dashboard] = await Promise.all([
@@ -87,6 +87,19 @@ export default function DashboardScreen() {
   useEffect(() => {
     loadDashboard('initial');
   }, [loadDashboard]);
+
+  // The tab stays mounted, so reload quietly each time the agent comes back to it
+  // (e.g. after registering a customer or paying a fee)
+  const hasFocusedOnce = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasFocusedOnce.current) {
+        hasFocusedOnce.current = true;
+        return;
+      }
+      loadDashboard('silent');
+    }, [loadDashboard]),
+  );
 
   const d = dashboardData ?? {};
   const locationName = findLocationName(d, profile);
@@ -227,7 +240,7 @@ export default function DashboardScreen() {
 
           <Pressable
             style={({ pressed }) => [styles.heroCard, pressed && { opacity: 0.9 }]}
-            onPress={go('/(main)/(tabs)/payments')}
+            onPress={go('/(main)/loans/collections-due')}
           >
             <Text style={styles.heroCardLabel}>Collections due</Text>
             <Text style={styles.heroCardValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
@@ -289,7 +302,7 @@ export default function DashboardScreen() {
             </View>
             <View style={styles.row}>
               <SummaryCard icon="swap-horizontal-outline" tone="amber" title="Open transactions" value={String(openTransactions)} helperText="Awaiting processing" onPress={go('/(main)/(tabs)/payments')} />
-              <SummaryCard icon="wallet-outline" tone="green" title="Collections due" value={String(myCollections)} helperText="To be collected" onPress={go('/(main)/(tabs)/payments')} />
+              <SummaryCard icon="wallet-outline" tone="green" title="Collections due" value={String(myCollections)} helperText="To be collected" onPress={go('/(main)/loans/collections-due')} />
             </View>
           </View>
 
